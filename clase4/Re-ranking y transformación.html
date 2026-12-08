@@ -1,0 +1,862 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Re-ranking y transformación</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#E8EDF4;
+  --surface:#FFFFFF;
+  --ink:#14213D;
+  --muted:#56657C;
+  --line:#CFD8E5;
+  --blue:#2F6FED;
+  --green:#0F9D67;
+  --amber:#C98A08;
+  --violet:#6B5BD6;
+  --font-display:"Sora","Segoe UI",system-ui,sans-serif;
+  --font-body:"Source Sans 3","Segoe UI",system-ui,sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+  color-scheme: light;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--font-body);font-size:17px;line-height:1.55}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 16px 64px}
+header h1{font-family:var(--font-display);font-weight:700;font-size:clamp(1.7rem,3vw,2.3rem);margin:0;letter-spacing:-0.01em;text-wrap:balance}
+header p{margin:8px 0 0;color:var(--muted);max-width:68ch}
+
+.blocknav{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 8px;padding:10px 0;background:color-mix(in srgb, var(--bg) 88%, transparent);backdrop-filter:blur(10px)}
+.blocknav a{font:600 14px/1 var(--font-body);color:var(--ink);text-decoration:none;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:8px 12px}
+.blocknav a:hover{background:#F4F7FB}
+.blocknav a[aria-current="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+.blocknav a:focus-visible,.jump:focus-visible,.tab:focus-visible,.choice:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+
+.block{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px 22px 20px;margin-top:16px;scroll-margin-top:64px}
+.kicker{margin:0 0 6px;font:600 13px/1.3 var(--font-mono);color:var(--blue);letter-spacing:.01em}
+h2{font:700 1.45rem/1.25 var(--font-display);margin:0 0 10px;letter-spacing:-0.01em}
+h3{font:700 1.05rem/1.3 var(--font-display);margin:0 0 6px}
+p{margin:0 0 12px}
+.lead{max-width:72ch}
+.muted{color:var(--muted)}
+
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.metric{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#F8FAFD}
+.metric h3{font-size:1rem}
+.metric p{margin:0;color:var(--muted);font-size:15.5px}
+.formula{margin:8px 0 0;font:600 14px/1.45 var(--font-mono);color:var(--violet);overflow-x:auto}
+
+.lab{display:grid;grid-template-columns:minmax(260px,1.2fr) minmax(240px,.8fr);gap:16px;align-items:center;margin-top:8px}
+.stage{background:#F7F9FC;border:1px solid var(--line);border-radius:14px;padding:8px}
+.stage svg{width:100%;height:auto;display:block}
+.readout label{display:grid;gap:4px;font-weight:600;margin-bottom:12px}
+.readout input[type=range]{width:100%;accent-color:var(--ink)}
+.nums{display:grid;gap:8px;margin:4px 0 10px}
+.nums div{display:flex;justify-content:space-between;gap:12px;background:#F7F9FC;border-radius:10px;padding:8px 12px}
+.nums dt{font-weight:700}
+.nums dd{margin:0;font:700 1.05rem/1 var(--font-mono)}
+.hint{margin:0;color:var(--muted);font-size:15.5px}
+
+.bars{display:grid;gap:8px;margin:0}
+.bar{display:grid;grid-template-columns:6.2rem 1fr auto;gap:10px;align-items:center;font-size:15px}
+.bar i{display:block;height:12px;border-radius:999px;background:var(--violet)}
+.bar.win i{background:var(--green)}
+.bar b{font-variant-numeric:tabular-nums;font-family:var(--font-mono);font-weight:700}
+
+.split{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px}
+.col{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:#F8FAFD}
+.col.violet{border-top:4px solid var(--violet)}
+.col.green{border-top:4px solid var(--green)}
+.col.amber{border-top:4px solid var(--amber)}
+.col.blue{border-top:4px solid var(--blue)}
+.col p:last-child,.col .formula:last-child{margin-bottom:0}
+ul.clean{margin:8px 0 0;padding-left:1.15em}
+ul.clean li{margin:4px 0}
+ol.steps{margin:0;padding-left:1.2em;display:grid;gap:8px}
+a.jump{color:var(--blue);font-weight:700}
+
+.chat{margin:0 0 12px;background:#F7F9FC;border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:6px}
+.chat p{margin:0}
+.chat .rol{font:600 12px/1.3 var(--font-mono);color:var(--muted);display:block}
+
+.toggles{display:grid;gap:8px;margin:8px 0 12px}
+.toggles label{display:flex;gap:10px;align-items:flex-start;background:#F7F9FC;border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}
+.toggles input{margin-top:4px;width:18px;height:18px;accent-color:var(--ink);flex:none}
+.toggles span{display:block}
+.toggles small{display:block;color:var(--muted);font-weight:600}
+
+.pills{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+.pill{font:700 14px/1 var(--font-mono);border-radius:999px;padding:6px 10px;background:#EEF2F7;color:var(--ink)}
+.pill.extra{background:#DDF3E9;color:var(--green)}
+
+.choices{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.choice{font:600 15px/1.2 var(--font-body);color:var(--ink);background:#F1F4F9;border:1px solid var(--line);border-radius:999px;padding:8px 14px;cursor:pointer}
+.choice:hover{background:#E6ECF5}
+.choice[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+
+.prefix{margin:0 0 12px;background:#F7F9FC;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:500 14px/1.55 var(--font-mono);overflow:auto}
+
+.funnel{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;margin-top:8px}
+.funnel article{border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.funnel .win{border-color:var(--green);background:#F3FBF7}
+.funnel .tag{font:600 12px/1.3 var(--font-mono);color:var(--muted);margin:0 0 8px}
+.funnel .arrow{margin:0;font:700 1.6rem/1 var(--font-display);color:var(--muted)}
+ol.rank{margin:0;padding:0;list-style:none;display:grid;gap:6px;counter-reset:puesto}
+ol.rank li{counter-increment:puesto;font:600 14px/1.3 var(--font-mono);background:#F7F9FC;border-radius:8px;padding:6px 10px}
+ol.rank li::before{content:counter(puesto) ". ";color:var(--muted)}
+ol.rank li.up{background:#DDF3E9;color:var(--green)}
+
+.codeview{margin-top:16px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px}
+.tab{font:600 15px/1 var(--font-body);color:var(--ink);background:#F1F4F9;border:1px solid var(--line);border-radius:999px;padding:8px 14px;cursor:pointer}
+.tab:hover{background:#E6ECF5}
+.tab[aria-selected="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+.ex-desc{margin:12px 0 4px}
+.ex-file{margin:0 0 10px;font:500 14px/1.4 var(--font-mono);color:var(--muted)}
+.ex-code{margin:0;background:#F7F9FC;border:1px solid var(--line);border-radius:12px;padding:14px 16px;overflow:auto;max-height:32rem;font:500 13.5px/1.55 var(--font-mono);color:var(--ink);tab-size:4}
+.ex-code .kw{color:var(--blue);font-weight:700}
+.ex-code .str{color:var(--green)}
+.ex-code .cmt{color:var(--muted);font-style:italic}
+.ex-run{margin:10px 0 0;color:var(--muted);font-size:15px}
+.ex-run code,p code{font-family:var(--font-mono);font-size:.92em;color:var(--ink)}
+
+@media (max-width:820px){
+  .metrics,.lab,.split,.funnel{grid-template-columns:1fr}
+  .funnel .arrow{transform:rotate(90deg);justify-self:center}
+  .bar{grid-template-columns:5.2rem 1fr}
+  .bar b{grid-column:1 / -1}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Re-ranking y transformación</h1>
+    <p>Clase 4. La consulta llega corta y en forma de pregunta. Reescribirla, buscar con un párrafo hipotético y reordenar los candidatos con un cross-encoder acercan el pasaje que de verdad responde.</p>
+  </header>
+
+  <nav class="blocknav" aria-label="Bloques de la clase">
+    <a href="#bloque-1">1 · Asimetría</a>
+    <a href="#bloque-2">2 · Reescritura</a>
+    <a href="#bloque-3">3 · HyDE</a>
+    <a href="#bloque-4">4 · Embudo</a>
+    <a href="#bloque-5">5 · Práctica</a>
+    <a href="#bloque-6">6 · Cierre</a>
+  </nav>
+
+  <section class="block" id="bloque-1">
+    <p class="kicker">00:00 – 00:15 · Teórico</p>
+    <h2>La pregunta no se parece al manual</h2>
+    <p class="lead">El cuello de botella suele ser la consulta. Es ambigua, a veces arrastra un pronombre del chat, y está escrita como pregunta. El manual afirma. En el espacio del bi-encoder, dos preguntas quedan más cerca que la pregunta y el procedimiento.</p>
+    <div class="metrics">
+      <article class="metric">
+        <h3>Forma</h3>
+        <p>La consulta interroga. El documento afirma. Esa diferencia de forma ya mueve el coseno.</p>
+      </article>
+      <article class="metric">
+        <h3>Largo</h3>
+        <p>Una línea contra un párrafo. El vector de la pregunta es corto y el del manual está cargado de detalle.</p>
+      </article>
+      <article class="metric">
+        <h3>Pronombre</h3>
+        <p>“¿Y cuánto cuesta?” depende del turno anterior. Sola, la frase no dice de qué precio habla.</p>
+      </article>
+    </div>
+    <div class="lab">
+      <div class="stage">
+        <svg viewBox="0 0 420 230" role="img" aria-label="Dos vectores que salen del mismo origen. La pregunta va casi horizontal. El manual sube más empinado.">
+          <line x1="48" y1="196" x2="400" y2="196" stroke="#D3DCE8" stroke-width="1.5"/>
+          <line x1="48" y1="196" x2="48" y2="16" stroke="#D3DCE8" stroke-width="1.5"/>
+          <line x1="48" y1="196" x2="250" y2="168" stroke="#2F6FED" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="250" cy="168" r="5" fill="#2F6FED"/>
+          <text x="258" y="164" fill="#2F6FED" font-size="14" font-family="Source Sans 3, sans-serif" font-weight="700">pregunta</text>
+          <line x1="48" y1="196" x2="118" y2="36" stroke="#6B5BD6" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="118" cy="36" r="5" fill="#6B5BD6"/>
+          <text x="128" y="40" fill="#6B5BD6" font-size="14" font-family="Source Sans 3, sans-serif" font-weight="700">manual</text>
+        </svg>
+      </div>
+      <div class="readout">
+        <dl class="nums">
+          <div><dt>Otra pregunta</dt><dd>0,931</dd></div>
+          <div><dt>Procedimiento</dt><dd>0,723</dd></div>
+        </dl>
+        <p class="hint">La consulta “¿Cómo arreglo el timeout 504 en mi proxy?” queda pegada a “¿Qué hago si el proxy devuelve un timeout 504?”. El párrafo que sube <code>proxy_read_timeout</code> va segundo.</p>
+      </div>
+    </div>
+    <p class="muted" style="margin-top:12px">Los dos cosenos salen de <a class="jump" href="#pruebas" data-file="01_asimetria.py">01_asimetria.py</a>.</p>
+  </section>
+
+  <section class="block" id="bloque-2">
+    <p class="kicker">00:15 – 00:35 · Algoritmos</p>
+    <h2>Reescribir, y buscar varias veces</h2>
+    <p class="lead">Un LLM rápido se sienta entre la persona y el índice. Deja la pregunta autónoma, o arma varias formulaciones y junta los resultados sin repetir.</p>
+    <div class="chat" aria-label="Historial de tres turnos">
+      <p><span class="rol">Usuario</span> Quiero la licencia Enterprise de la base.</p>
+      <p><span class="rol">Asistente</span> La Enterprise incluye soporte 24/7 y clúster.</p>
+      <p><span class="rol">Usuario</span> ¿Y cuánto cuesta?</p>
+    </div>
+    <div class="split">
+      <article class="col amber">
+        <h3>Pregunta cruda</h3>
+        <p class="formula">¿Y cuánto cuesta?</p>
+        <p>Primero queda <b>curso</b> (0,639), el arancel de administración. La licencia Enterprise va segunda.</p>
+      </article>
+      <article class="col green">
+        <h3>Pregunta autónoma</h3>
+        <p class="formula">¿Cuál es el costo de la licencia Enterprise de la base de datos?</p>
+        <p>Primero queda <b>enterprise</b> (0,861). La frase ya nombra el producto y no necesita el chat.</p>
+      </article>
+    </div>
+    <h3 style="margin-top:16px">Multi-query</h3>
+    <p>Tres formulaciones de la misma duda. Cada una trae un top 3. La unión conserva el orden de aparición y tira los repetidos. En verde, los pasajes que la consulta original no alcanza.</p>
+    <div class="toggles" id="variantes">
+      <label><input type="checkbox" value="original" checked> <span>original<small>¿Cómo arreglo el timeout 504 en mi proxy?</small></span></label>
+      <label><input type="checkbox" value="directiva" checked> <span>directiva<small>subir la directiva proxy_read_timeout en Nginx</small></span></label>
+      <label><input type="checkbox" value="gateway" checked> <span>gateway<small>el gateway corta cuando el backend tarda en responder</small></span></label>
+    </div>
+    <div class="pills" id="union" aria-live="polite"></div>
+    <p class="hint" id="union-hint"></p>
+    <p class="muted" style="margin-top:12px">El historial, las dos búsquedas y la unión están en <a class="jump" href="#pruebas" data-file="02_reescritura.py">02_reescritura.py</a>. Las frases reescritas están en el archivo: el temario las pediría a Gemini.</p>
+  </section>
+
+  <section class="block" id="bloque-3">
+    <p class="kicker">00:35 – 00:55 · Teórico</p>
+    <h2>HyDE: embeber un párrafo, no la pregunta</h2>
+    <p class="lead">En vez de vectorizar la pregunta, se vectoriza una respuesta hipotética. Aunque invente un detalle, comparte la forma y los términos del manual, y el procedimiento sube.</p>
+    <ol class="steps">
+      <li>Se escribe un párrafo técnico que responde la pregunta. En el script está fijo. En producción lo escribe un LLM.</li>
+      <li>Se embebe ese párrafo. La pregunta original no entra al bi-encoder.</li>
+      <li>La búsqueda devuelve documentos parecidos a esa respuesta, no parecidos a la pregunta.</li>
+    </ol>
+    <pre class="prefix" style="margin-top:12px">El timeout 504 del proxy se corrige en Nginx aumentando proxy_read_timeout para que el proxy espere la respuesta del backend.</pre>
+    <div class="choices" role="group" aria-label="Qué vector se usa para buscar">
+      <button class="choice" type="button" id="modo-pregunta" aria-pressed="true">Vectorizar la pregunta</button>
+      <button class="choice" type="button" id="modo-hyde" aria-pressed="false">Vectorizar el HyDE</button>
+    </div>
+    <div class="lab">
+      <div class="stage">
+        <div class="bars" id="hyde-bars" aria-live="polite"></div>
+      </div>
+      <div class="readout">
+        <dl class="nums">
+          <div><dt>Coseno con el procedimiento</dt><dd id="m-hyde">0,723</dd></div>
+        </dl>
+        <p class="hint" id="hyde-hint"></p>
+      </div>
+    </div>
+    <p class="muted" style="margin-top:12px">Los dos rankings completos están en <a class="jump" href="#pruebas" data-file="03_hyde.py">03_hyde.py</a>.</p>
+  </section>
+
+  <section class="block" id="bloque-4">
+    <p class="kicker">00:55 – 01:15 · Arquitectura</p>
+    <h2>Embudo de dos etapas</h2>
+    <p class="lead">La primera etapa recorre el índice rápido y trae un puñado de candidatos. La segunda los lee de a pares, con la pregunta, y los reordena.</p>
+    <div class="split">
+      <article class="col violet">
+        <h3>Bi-encoder</h3>
+        <p>Cada texto se vuelve un vector por su cuenta, y ese vector se guarda. La búsqueda es un coseno. Escala a millones de documentos.</p>
+        <p>Los tokens de la pregunta y los del documento no se ven entre sí. Entra mucha exhaustividad, con una precisión moderada.</p>
+      </article>
+      <article class="col green">
+        <h3>Cross-encoder</h3>
+        <p>El par entra junto a la red.</p>
+        <p class="formula">[CLS] pregunta [SEP] documento</p>
+        <p>La atención cruza token con token. Es caro: en un asistente en vivo se aplica a los 50–100 que devolvió la etapa 1.</p>
+      </article>
+    </div>
+    <div class="funnel">
+      <article>
+        <p class="tag">Etapa 1 · top 5</p>
+        <ol class="rank">
+          <li>pregunta</li>
+          <li>sintoma</li>
+          <li>arreglo</li>
+          <li>falso</li>
+          <li>definicion</li>
+        </ol>
+      </article>
+      <p class="arrow" aria-hidden="true">→</p>
+      <article class="win">
+        <p class="tag">Etapa 2 · reorden</p>
+        <ol class="rank">
+          <li class="up">arreglo</li>
+          <li>sintoma</li>
+          <li>falso</li>
+          <li>pregunta</li>
+          <li>definicion</li>
+        </ol>
+      </article>
+    </div>
+    <p style="margin-top:12px"><b>arreglo</b> pasa del puesto 3 al 1. La otra pregunta, que el bi-encoder había puesto primera, baja al 4. El score del cross-encoder es un logit: puede ser negativo y sirve para ordenar, no como un coseno de 0 a 1.</p>
+    <p class="muted"><a class="jump" href="#pruebas" data-file="04_two_stage.py">04_two_stage.py</a> imprime las dos listas. El modelo es <code>cross-encoder/ms-marco-MiniLM-L-6-v2</code>, el del temario.</p>
+  </section>
+
+  <section class="block" id="bloque-5">
+    <p class="kicker">01:15 – 01:45 · Hands-on</p>
+    <h2>Práctica guiada</h2>
+    <p class="lead">Cuatro scripts, sin API key. El temario reescribe y arma el HyDE con Gemini. Acá esas frases están escritas en el archivo, así el ranking se ve sin una credencial. El cross-encoder corre en la máquina.</p>
+    <ol class="steps">
+      <li><a class="jump" href="#pruebas" data-file="01_asimetria.py">01_asimetria.py</a> rankea la pregunta del timeout. La otra pregunta queda en 0,931 y el procedimiento en 0,723.</li>
+      <li><a class="jump" href="#pruebas" data-file="02_reescritura.py">02_reescritura.py</a> busca “¿Y cuánto cuesta?” y la versión autónoma, y junta tres formulaciones de Nginx.</li>
+      <li><a class="jump" href="#pruebas" data-file="03_hyde.py">03_hyde.py</a> compara el coseno de la pregunta y el del párrafo hipotético contra el procedimiento.</li>
+      <li><a class="jump" href="#pruebas" data-file="04_two_stage.py">04_two_stage.py</a> toma el top 5 del bi-encoder y lo reordena con el cross-encoder.</li>
+    </ol>
+    <p style="margin-top:12px">Desde la carpeta <code>clase4</code>, con Python 3.10 o más nuevo: <code>pip install -r pruebas/requirements.txt</code> y después <code>python pruebas/01_asimetria.py</code>. La primera vez se descargan los modelos.</p>
+  </section>
+
+  <section class="block" id="bloque-6">
+    <p class="kicker">01:45 – 02:00 · Cierre</p>
+    <h2>El costo de la precisión</h2>
+    <p class="lead">HyDE suma una llamada al LLM. La instrucción del prompt es estable y se puede cachear: en cada consulta se procesa la pregunta. El cross-encoder suma un pase por candidato. Pasarle el índice entero rompe el tiempo de respuesta.</p>
+    <div class="lab">
+      <div class="stage">
+        <svg id="sla" viewBox="0 0 440 240" role="img" aria-label="Curva del tiempo total según la cantidad de candidatos. La línea horizontal es el SLA de 2,5 segundos.">
+          <line x1="36" y1="200" x2="420" y2="200" stroke="#D3DCE8" stroke-width="1.5"/>
+          <line x1="36" y1="200" x2="36" y2="16" stroke="#D3DCE8" stroke-width="1.5"/>
+          <line id="sla-linea" x1="36" y1="40" x2="420" y2="40" stroke="#C98A08" stroke-width="1.5" stroke-dasharray="5 4"/>
+          <text id="sla-etiqueta" x="300" y="34" fill="#8A5D00" font-size="13" font-family="Source Sans 3, sans-serif">2,5 s</text>
+          <text x="300" y="222" fill="#56657C" font-size="13" font-family="Source Sans 3, sans-serif">candidatos</text>
+          <text x="44" y="28" fill="#56657C" font-size="13" font-family="Source Sans 3, sans-serif">ms</text>
+          <path id="sla-curva" fill="none" stroke="#6B5BD6" stroke-width="2.5"/>
+          <circle id="sla-punto" r="6" fill="#2F6FED"/>
+        </svg>
+      </div>
+      <div class="readout">
+        <label>Candidatos, K <span id="k-val">50</span>
+          <input id="k" type="range" min="10" max="150" value="50">
+        </label>
+        <label>Reserva del LLM de HyDE <span id="llm-val">800 ms</span>
+          <input id="llm" type="range" min="200" max="2400" value="800" step="50">
+        </label>
+        <dl class="nums">
+          <div><dt>Rerank</dt><dd id="m-rerank">0</dd></div>
+          <div><dt>Total</dt><dd id="m-total">0</dd></div>
+          <div><dt>Frente a 2,5 s</dt><dd id="m-sla">entra</dd></div>
+        </dl>
+        <p class="hint" id="sla-hint"></p>
+      </div>
+    </div>
+    <p style="margin-top:12px">La curva usa pasajes de una línea, medidos en una corrida de referencia: 26 ms, 70 ms y 137 ms para 10, 50 y 150 candidatos. Con 800 ms reservados para HyDE, los tres entran en 2,5 s. Tu máquina imprime los suyos.</p>
+    <p><a class="jump" href="#pruebas" data-file="05_latencia.py">05_latencia.py</a> calienta el cross-encoder, espera a que el dispositivo termine y arma la tabla. El corte de 50–100 del temario mira pasajes más largos que estos.</p>
+  </section>
+
+  <section class="block codeview" id="pruebas">
+    <h2>Scripts para probar</h2>
+    <p>Los cinco se leen abriendo este archivo directo. Si servís la carpeta, el visor toma el <code>.py</code> del disco.</p>
+    <div class="tabs" role="tablist" aria-label="Scripts de la clase 4">
+      <button class="tab" type="button" role="tab" id="tab-01_asimetria.py" aria-selected="true" aria-controls="ex-code">Asimetría</button>
+      <button class="tab" type="button" role="tab" id="tab-02_reescritura.py" aria-selected="false" aria-controls="ex-code">Reescritura</button>
+      <button class="tab" type="button" role="tab" id="tab-03_hyde.py" aria-selected="false" aria-controls="ex-code">HyDE</button>
+      <button class="tab" type="button" role="tab" id="tab-04_two_stage.py" aria-selected="false" aria-controls="ex-code">Embudo</button>
+      <button class="tab" type="button" role="tab" id="tab-05_latencia.py" aria-selected="false" aria-controls="ex-code">Latencia</button>
+    </div>
+    <p class="ex-desc" id="ex-desc"></p>
+    <p class="ex-file" id="ex-file"></p>
+    <pre class="ex-code"><code id="ex-code"></code></pre>
+    <p class="ex-run" id="ex-run"></p>
+  </section>
+</div>
+
+<script type="text/plain" id="src-01_asimetria.py">
+"""La pregunta queda cerca de otra pregunta, no del procedimiento.
+
+Una consulta es corta y está en forma de pregunta. El manual es una
+afirmación. El bi-encoder acerca las dos preguntas entre sí y deja más
+lejos el párrafo que dice cómo subir proxy_read_timeout.
+"""
+
+import numpy as np
+from sentence_transformers import SentenceTransformer
+
+CORPUS = [
+    {"id": "faq", "text": "¿Qué hago si el proxy devuelve un timeout 504?"},
+    {"id": "fix", "text": "Para solucionar timeouts en Nginx, incremente proxy_read_timeout a 300 segundos en el bloque del proxy y reinicie el servicio."},
+    {"id": "causa", "text": "El error 504 Gateway Timeout suele deberse a un Nginx mal configurado que no espera al backend."},
+    {"id": "directiva", "text": "La directiva proxy_read_timeout de Nginx fija cuántos segundos el proxy espera la lectura del upstream."},
+    {"id": "k8s", "text": "Para configurar el clúster de Kubernetes, utilice kubeadm init y una red de pods."},
+    {"id": "red", "text": "La configuración de red requiere ajustar las interfaces en /etc/network/interfaces."},
+    {"id": "enterprise", "text": "El costo de la licencia Enterprise de la base de datos es de 2400 dólares por nodo al año e incluye soporte 24/7."},
+]
+CONSULTA = "¿Cómo arreglo el timeout 504 en mi proxy?"
+
+model = SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
+textos = [doc["text"] for doc in CORPUS]
+matriz = model.encode(textos, normalize_embeddings=True)
+q = model.encode([CONSULTA], normalize_embeddings=True)[0]
+scores = matriz @ q
+orden = np.argsort(scores)[::-1]
+
+print(f"Consulta: {CONSULTA}\n")
+for puesto, i in enumerate(orden, 1):
+    doc = CORPUS[int(i)]
+    print(f"  {puesto}. {scores[i]:.3f}  {doc['id']:10}  {doc['text']}")
+
+por_id = {doc["id"]: float(scores[i]) for i, doc in enumerate(CORPUS)}
+print()
+print(f"Coseno contra otra pregunta (faq):   {por_id['faq']:.3f}")
+print(f"Coseno contra el procedimiento (fix): {por_id['fix']:.3f}")
+</script>
+<script type="text/plain" id="src-02_reescritura.py">
+"""Reescribe la pregunta antes de buscar, y busca varias a la vez.
+
+"¿Y cuánto cuesta?" no dice de qué. El embedding la acerca a otro precio.
+La reescritura nombra la licencia Enterprise y ese documento sube.
+Después, tres formulaciones de la duda de Nginx: la unión de los top 3
+trae pasajes que la consulta original no alcanza.
+"""
+
+import numpy as np
+from sentence_transformers import SentenceTransformer
+
+CORPUS = [
+    {"id": "faq", "text": "¿Qué hago si el proxy devuelve un timeout 504?"},
+    {"id": "fix", "text": "Para solucionar timeouts en Nginx, incremente proxy_read_timeout a 300 segundos en el bloque del proxy y reinicie el servicio."},
+    {"id": "causa", "text": "El error 504 Gateway Timeout suele deberse a un Nginx mal configurado que no espera al backend."},
+    {"id": "directiva", "text": "La directiva proxy_read_timeout de Nginx fija cuántos segundos el proxy espera la lectura del upstream."},
+    {"id": "upstream", "text": "Cuando el backend tarda, el gateway corta la conexión. Conviene alargar la espera de lectura antes de reintentar."},
+    {"id": "k8s", "text": "Para configurar el clúster de Kubernetes, utilice kubeadm init y una red de pods."},
+    {"id": "enterprise", "text": "El costo de la licencia Enterprise de la base de datos es de 2400 dólares por nodo al año e incluye soporte 24/7."},
+    {"id": "curso", "text": "¿Cuánto cuesta? El arancel del curso de administración sale 180 dólares e incluye el material."},
+    {"id": "hora", "text": "El estacionamiento del campus cuesta 5 dólares la hora."},
+    {"id": "cluster", "text": "La edición Enterprise incluye clúster activo-activo y soporte 24/7, además de la licencia base."},
+]
+HISTORIAL = [
+    ("Usuario", "Quiero la licencia Enterprise de la base."),
+    ("Asistente", "La Enterprise incluye soporte 24/7 y clúster."),
+    ("Usuario", "¿Y cuánto cuesta?"),
+]
+CRUDA = "¿Y cuánto cuesta?"
+REESCRITA = "¿Cuál es el costo de la licencia Enterprise de la base de datos?"
+VARIANTES = [
+    ("original", "¿Cómo arreglo el timeout 504 en mi proxy?"),
+    ("directiva", "subir la directiva proxy_read_timeout en Nginx"),
+    ("gateway", "el gateway corta cuando el backend tarda en responder"),
+]
+TOP = 3
+
+model = SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
+matriz = model.encode([doc["text"] for doc in CORPUS], normalize_embeddings=True)
+ids = [doc["id"] for doc in CORPUS]
+
+
+def ranking(consulta, k):
+    q = model.encode([consulta], normalize_embeddings=True)[0]
+    scores = matriz @ q
+    orden = np.argsort(scores)[::-1][:k]
+    return [(ids[int(i)], float(scores[int(i)])) for i in orden]
+
+
+print("Historial")
+for rol, texto in HISTORIAL:
+    print(f"  {rol}: {texto}")
+print()
+
+for nombre, consulta in (("cruda", CRUDA), ("reescrita", REESCRITA)):
+    print(f"Consulta {nombre}: {consulta}")
+    for puesto, (doc_id, score) in enumerate(ranking(consulta, TOP), 1):
+        print(f"  {puesto}. {score:.3f}  {doc_id}")
+    print()
+
+print("Multi-query: top 3 de cada formulación")
+union = []
+vistos = set()
+for nombre, consulta in VARIANTES:
+    top = ranking(consulta, TOP)
+    print(f"  {nombre}: {', '.join(doc_id for doc_id, _ in top)}")
+    for doc_id, score in top:
+        if doc_id in vistos:
+            continue
+        vistos.add(doc_id)
+        union.append((doc_id, nombre, score))
+
+print()
+print("Unión, en el orden en que aparecen:")
+for doc_id, nombre, score in union:
+    print(f"  {doc_id:10}  entra con {nombre}  ({score:.3f})")
+</script>
+<script type="text/plain" id="src-03_hyde.py">
+"""Se embebe un párrafo hipotético, no la pregunta.
+
+El párrafo está escrito en el archivo: en producción lo genera un LLM.
+Aunque invente el detalle, comparte forma y términos con el manual. Ese
+vector queda más cerca del procedimiento que la pregunta.
+"""
+
+import numpy as np
+from sentence_transformers import SentenceTransformer
+
+CORPUS = [
+    {"id": "faq", "text": "¿Qué hago si el proxy devuelve un timeout 504?"},
+    {"id": "fix", "text": "Para solucionar timeouts en Nginx, incremente proxy_read_timeout a 300 segundos en el bloque del proxy y reinicie el servicio."},
+    {"id": "causa", "text": "El error 504 Gateway Timeout suele deberse a un Nginx mal configurado que no espera al backend."},
+    {"id": "directiva", "text": "La directiva proxy_read_timeout de Nginx fija cuántos segundos el proxy espera la lectura del upstream."},
+    {"id": "upstream", "text": "Cuando el backend tarda, el gateway corta la conexión. Conviene alargar la espera de lectura antes de reintentar."},
+    {"id": "k8s", "text": "Para configurar el clúster de Kubernetes, utilice kubeadm init y una red de pods."},
+    {"id": "red", "text": "La configuración de red requiere ajustar las interfaces en /etc/network/interfaces."},
+]
+CONSULTA = "¿Cómo arreglo el timeout 504 en mi proxy?"
+HYDE = (
+    "El timeout 504 del proxy se corrige en Nginx aumentando "
+    "proxy_read_timeout para que el proxy espere la respuesta del backend."
+)
+
+model = SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
+matriz = model.encode([doc["text"] for doc in CORPUS], normalize_embeddings=True)
+vectores = {
+    "pregunta": model.encode([CONSULTA], normalize_embeddings=True)[0],
+    "hyde": model.encode([HYDE], normalize_embeddings=True)[0],
+}
+fix = next(i for i, doc in enumerate(CORPUS) if doc["id"] == "fix")
+
+print(f"Consulta: {CONSULTA}")
+print(f"HyDE:     {HYDE}\n")
+print(f"Coseno pregunta–procedimiento: {float(vectores['pregunta'] @ matriz[fix]):.3f}")
+print(f"Coseno HyDE–procedimiento:     {float(vectores['hyde'] @ matriz[fix]):.3f}")
+print()
+
+for titulo, vector in (("la pregunta", vectores["pregunta"]), ("el HyDE", vectores["hyde"])):
+    scores = matriz @ vector
+    orden = np.argsort(scores)[::-1]
+    print(f"Ranking con {titulo}:")
+    for puesto, i in enumerate(orden, 1):
+        doc = CORPUS[int(i)]
+        print(f"  {puesto}. {scores[i]:.3f}  {doc['id']:10}  {doc['text']}")
+    print()
+</script>
+<script type="text/plain" id="src-04_two_stage.py">
+"""Dos etapas: el bi-encoder propone y el cross-encoder reordena.
+
+El bi-encoder compara vectores ya calculados y devuelve cinco candidatos.
+Primero queda otra pregunta, parecida en la forma. El cross-encoder lee la
+pregunta y cada candidato juntos, y el pasaje que dice el arreglo pasa al
+primer puesto. El modelo es el de MS MARCO del temario.
+"""
+
+import numpy as np
+from sentence_transformers import CrossEncoder, SentenceTransformer
+
+CORPUS = [
+    {"id": "pregunta", "text": "¿Qué hago si el proxy devuelve un timeout 504?"},
+    {"id": "sintoma", "text": "El timeout 504 del proxy se ve en el gateway cuando la página tarda y el usuario recibe un error."},
+    {"id": "arreglo", "text": "Arreglo del timeout 504 en el proxy: en Nginx, suba proxy_read_timeout a 300 segundos y reinicie."},
+    {"id": "falso", "text": "Un timeout 504 en el proxy se resuelve ampliando el disco del nodo y limpiando los logs viejos."},
+    {"id": "definicion", "text": "proxy_read_timeout es una directiva de Nginx. Indica los segundos de espera de lectura del proxy."},
+    {"id": "k8s", "text": "Para configurar el clúster de Kubernetes, utilice kubeadm init y una red de pods."},
+    {"id": "red", "text": "La configuración de red requiere ajustar las interfaces en /etc/network/interfaces."},
+]
+CONSULTA = "¿Cómo arreglo el timeout 504 en mi proxy?"
+TOP = 5
+
+bi = SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
+cross = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+matriz = bi.encode([doc["text"] for doc in CORPUS], normalize_embeddings=True)
+q = bi.encode([CONSULTA], normalize_embeddings=True)[0]
+bi_scores = matriz @ q
+top_idx = np.argsort(bi_scores)[::-1][:TOP]
+
+print(f"Consulta: {CONSULTA}\n")
+print("--- Etapa 1: bi-encoder (top 5) ---")
+candidatos = []
+for puesto, i in enumerate(top_idx, 1):
+    doc = CORPUS[int(i)]
+    candidatos.append(doc)
+    print(f"  {puesto}. {bi_scores[i]:.3f}  {doc['id']:10}  {doc['text']}")
+
+pares = [[CONSULTA, doc["text"]] for doc in candidatos]
+cross_scores = np.asarray(cross.predict(pares, show_progress_bar=False))
+orden = np.argsort(cross_scores)[::-1]
+
+print("\n--- Etapa 2: cross-encoder ---")
+for puesto, j in enumerate(orden, 1):
+    doc = candidatos[int(j)]
+    print(f"  {puesto}. {cross_scores[j]:7.3f}  {doc['id']:10}  {doc['text']}")
+</script>
+<script type="text/plain" id="src-05_latencia.py">
+"""Mide la latencia del cross-encoder al reordenar 10, 50 y 150 candidatos.
+
+El bi-encoder arma el pool. El tiempo que se informa es solo el de
+predict, después de calentar con la lista larga. El reloj espera al
+dispositivo: si no, la GPU devuelve el control antes de terminar. El SLA
+del asistente es 2,5 s. HyDE reservaría unos 800 ms de LLM, que acá no
+se miden: con lo que queda se ve qué tamaños de lista entran.
+"""
+
+import time
+
+import numpy as np
+import pandas as pd
+import torch
+from sentence_transformers import CrossEncoder, SentenceTransformer
+
+N = 200
+KS = (10, 50, 150)
+SLA_MS = 2500
+HYDE_MS = 800
+CONSULTA = "¿Cómo arreglo el timeout 504 en mi proxy?"
+PLANTILLAS = [
+    "Nginx espera la respuesta del backend {n} segundos antes de devolver timeout.",
+    "El balanceador reparte el tráfico entre {n} instancias del servicio.",
+    "Kubernetes programa el pod {n} en un nodo con memoria libre.",
+    "La licencia del nodo {n} se renueva al cerrar el trimestre.",
+    "El proxy reverso reintenta la petición {n} si el upstream no responde.",
+    "El runbook de guardia pide revisar el health check del servicio {n}.",
+    "La directiva de timeout del gateway {n} corta las lecturas largas.",
+    "El clúster anota el incidente {n} y avisa al canal de redes.",
+]
+
+corpus = [PLANTILLAS[i % len(PLANTILLAS)].format(n=i) for i in range(N)]
+bi = SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
+cross = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+matriz = bi.encode(corpus, normalize_embeddings=True)
+q = bi.encode([CONSULTA], normalize_embeddings=True)[0]
+orden = np.argsort(matriz @ q)[::-1]
+candidatos = [corpus[int(i)] for i in orden[:max(KS)]]
+
+
+def esperar_dispositivo():
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    elif torch.backends.mps.is_available():
+        torch.mps.synchronize()
+
+
+cross.predict([[CONSULTA, doc] for doc in candidatos], show_progress_bar=False)
+esperar_dispositivo()
+
+presupuesto = SLA_MS - HYDE_MS
+filas = []
+print(f"Candidatos del bi-encoder: {len(candidatos)}")
+print(f"SLA {SLA_MS} ms. Reserva HyDE (no medida) {HYDE_MS} ms. Quedan {presupuesto} ms.\n")
+for k in KS:
+    pares = [[CONSULTA, doc] for doc in candidatos[:k]]
+    esperar_dispositivo()
+    inicio = time.perf_counter()
+    cross.predict(pares, show_progress_bar=False)
+    esperar_dispositivo()
+    ms = (time.perf_counter() - inicio) * 1000
+    entra = ms <= presupuesto
+    filas.append({
+        "K": k,
+        "rerank_ms": round(ms, 1),
+        "presupuesto_ms": presupuesto,
+        "entra": "sí" if entra else "no",
+    })
+
+print(pd.DataFrame(filas).to_string(index=False))
+print()
+for fila in filas:
+    verbo = "entra" if fila["entra"] == "sí" else "no entra"
+    print(f"K={fila['K']:<3}  {fila['rerank_ms']:7.1f} ms  {verbo}")
+</script>
+
+<script>
+(() => {
+  'use strict';
+  const examples = [
+    { file: '01_asimetria.py', desc: 'Ranking denso de la pregunta por el timeout. La otra pregunta queda por encima del procedimiento.' },
+    { file: '02_reescritura.py', desc: 'La pregunta cruda cae en el curso. La autónoma trae la licencia Enterprise. La unión suma pasajes nuevos.' },
+    { file: '03_hyde.py', desc: 'Coseno de la pregunta y del párrafo HyDE contra el procedimiento, y los dos rankings.' },
+    { file: '04_two_stage.py', desc: 'Top 5 del bi-encoder y el reorden del cross-encoder. arreglo pasa al primer puesto.' },
+    { file: '05_latencia.py', desc: 'Latencia del cross-encoder para 10, 50 y 150 candidatos, y si entran en el SLA de 2,5 s.' }
+  ];
+  const descEl = document.getElementById('ex-desc');
+  const fileEl = document.getElementById('ex-file');
+  const codeEl = document.getElementById('ex-code');
+  const runEl = document.getElementById('ex-run');
+  const fmt = n => n.toLocaleString('es-AR', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  const fmtMs = n => Math.round(n).toLocaleString('es-AR', { useGrouping: false }) + ' ms';
+
+  function escapeHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function highlight(code) {
+    const re = /("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#.*$|\b(?:from|import|as|def|return|class|if|elif|else|for|in|not|and|or|with|lambda|None|True|False|try|except|pass|yield)\b)/gm;
+    let last = 0, out = '', m;
+    while ((m = re.exec(code))) {
+      out += escapeHtml(code.slice(last, m.index));
+      const t = m[0];
+      const cls = t[0] === '#' ? 'cmt' : (t[0] === '"' || t[0] === "'") ? 'str' : 'kw';
+      out += '<span class="' + cls + '">' + escapeHtml(t) + '</span>';
+      last = m.index + t.length;
+    }
+    return out + escapeHtml(code.slice(last));
+  }
+  function embedded(file) {
+    const node = document.getElementById('src-' + file);
+    return node ? node.textContent.replace(/^\n/, '').replace(/\n$/, '') : '';
+  }
+  async function load(file) {
+    const fallback = embedded(file);
+    try {
+      const res = await fetch('pruebas/' + encodeURIComponent(file));
+      if (!res.ok) throw new Error('status');
+      const text = await res.text();
+      if (!text.trim()) throw new Error('empty');
+      return text.replace(/\s+$/, '');
+    } catch (e) {
+      return fallback;
+    }
+  }
+  async function show(file) {
+    examples.forEach(ex => {
+      document.getElementById('tab-' + ex.file).setAttribute('aria-selected', ex.file === file ? 'true' : 'false');
+    });
+    const ex = examples.find(item => item.file === file);
+    descEl.textContent = ex.desc;
+    fileEl.textContent = 'pruebas/' + file;
+    runEl.textContent = '';
+    runEl.append('Desde la carpeta clase4: ');
+    const pip = document.createElement('code');
+    pip.textContent = 'pip install -r pruebas/requirements.txt';
+    const py = document.createElement('code');
+    py.textContent = 'python pruebas/' + file;
+    runEl.append(pip, ' y después ', py);
+    codeEl.innerHTML = highlight(await load(file));
+  }
+  document.querySelectorAll('.tabs .tab').forEach(tab => {
+    tab.addEventListener('click', () => show(tab.id.slice('tab-'.length)));
+  });
+  document.querySelectorAll('a[data-file]').forEach(a => {
+    a.addEventListener('click', () => show(a.dataset.file));
+  });
+  show(examples[0].file);
+
+  const links = [...document.querySelectorAll('.blocknav a')];
+  const sections = [...document.querySelectorAll('.block[id^="bloque-"]')];
+  if (window.IntersectionObserver) {
+    const obs = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (!entry.isIntersecting) return;
+        links.forEach(a => a.removeAttribute('aria-current'));
+        const current = document.querySelector('.blocknav a[href="#' + entry.target.id + '"]');
+        if (current) current.setAttribute('aria-current', 'true');
+      });
+    }, { rootMargin: '-30% 0px -55% 0px', threshold: 0.01 });
+    sections.forEach(s => obs.observe(s));
+  }
+
+  const variantes = [
+    { id: 'original', docs: ['faq', 'fix', 'directiva'] },
+    { id: 'directiva', docs: ['directiva', 'fix', 'causa'] },
+    { id: 'gateway', docs: ['upstream', 'causa', 'fix'] }
+  ];
+  const deLaOriginal = new Set(['faq', 'fix', 'directiva']);
+
+  function pintarUnion() {
+    const activas = new Set([...document.querySelectorAll('#variantes input:checked')].map(el => el.value));
+    const vistos = new Set();
+    const union = [];
+    variantes.forEach(v => {
+      if (!activas.has(v.id)) return;
+      v.docs.forEach(doc => {
+        if (vistos.has(doc)) return;
+        vistos.add(doc);
+        union.push(doc);
+      });
+    });
+    const caja = document.getElementById('union');
+    caja.textContent = '';
+    const hint = document.getElementById('union-hint');
+    if (!union.length) {
+      hint.textContent = 'Activá al menos una formulación.';
+      return;
+    }
+    union.forEach(doc => {
+      const pill = document.createElement('span');
+      pill.className = deLaOriginal.has(doc) ? 'pill' : 'pill extra';
+      pill.textContent = doc;
+      caja.append(pill);
+    });
+    const faltan = [];
+    if (!vistos.has('causa')) faltan.push('causa entra con directiva o con gateway');
+    if (!vistos.has('upstream')) faltan.push('upstream entra solo con gateway');
+    hint.textContent = faltan.length
+      ? faltan.join('. ') + '.'
+      : 'En verde, causa y upstream: la formulación original no los trae.';
+  }
+  document.querySelectorAll('#variantes input').forEach(el => el.addEventListener('change', pintarUnion));
+  pintarUnion();
+
+  const rankings = {
+    pregunta: { coseno: 0.723, filas: [['faq', 0.931], ['fix', 0.723], ['directiva', 0.633], ['causa', 0.508]], hint: 'Primero queda faq, la otra pregunta. El procedimiento (fix) va segundo.' },
+    hyde: { coseno: 0.876, filas: [['fix', 0.876], ['directiva', 0.860], ['faq', 0.796], ['causa', 0.690]], hint: 'Primero queda fix, el procedimiento. El párrafo hipotético se parece más al manual que la pregunta.' }
+  };
+  function pintarHyde(modo) {
+    document.getElementById('modo-pregunta').setAttribute('aria-pressed', modo === 'pregunta' ? 'true' : 'false');
+    document.getElementById('modo-hyde').setAttribute('aria-pressed', modo === 'hyde' ? 'true' : 'false');
+    const dato = rankings[modo];
+    document.getElementById('m-hyde').textContent = fmt(dato.coseno);
+    document.getElementById('hyde-hint').textContent = dato.hint;
+    const caja = document.getElementById('hyde-bars');
+    caja.textContent = '';
+    dato.filas.forEach((par, i) => {
+      const fila = document.createElement('div');
+      fila.className = i === 0 ? 'bar win' : 'bar';
+      const nombre = document.createElement('span');
+      nombre.textContent = par[0];
+      const barra = document.createElement('i');
+      barra.style.width = (par[1] * 100).toFixed(1) + '%';
+      const valor = document.createElement('b');
+      valor.textContent = fmt(par[1]);
+      fila.append(nombre, barra, valor);
+      caja.append(fila);
+    });
+  }
+  document.getElementById('modo-pregunta').addEventListener('click', () => pintarHyde('pregunta'));
+  document.getElementById('modo-hyde').addEventListener('click', () => pintarHyde('hyde'));
+  pintarHyde('pregunta');
+
+  function rerankMs(k) {
+    if (k <= 50) return 25.7 + (k - 10) * (70.4 - 25.7) / 40;
+    return 70.4 + (k - 50) * (136.9 - 70.4) / 100;
+  }
+  const SLA = 2500;
+  function drawSla() {
+    const k = Number(document.getElementById('k').value);
+    const llm = Number(document.getElementById('llm').value);
+    document.getElementById('k-val').textContent = String(k);
+    document.getElementById('llm-val').textContent = fmtMs(llm);
+    const rerank = rerankMs(k);
+    const total = llm + rerank;
+    const entra = total <= SLA;
+    document.getElementById('m-rerank').textContent = fmtMs(rerank);
+    document.getElementById('m-total').textContent = fmtMs(total);
+    const slaEl = document.getElementById('m-sla');
+    slaEl.textContent = entra ? 'entra' : 'se pasa';
+    slaEl.style.color = entra ? 'var(--green)' : 'var(--amber)';
+    let hint;
+    if (!entra) hint = 'La suma pasa los 2,5 s. Menos candidatos, o menos reserva para el LLM, la vuelve a meter.';
+    else if (k > 100) hint = 'Sigue adentro. El temario igual corta entre 50 y 100: con pasajes largos cada par del cross-encoder cuesta más.';
+    else hint = 'Cabe en los 2,5 s. Con pasajes de una línea, el rerank pesa poco al lado de la llamada de HyDE.';
+    document.getElementById('sla-hint').textContent = hint;
+    const yMax = Math.max(SLA, llm + rerankMs(150)) * 1.12;
+    const x0 = 36, y0 = 200, w = 384, h = 170;
+    const xDe = t => x0 + ((t - 10) / 140) * w;
+    const yDe = ms => y0 - (ms / yMax) * h;
+    let d = '';
+    for (let t = 10; t <= 150; t += 5) {
+      const x = xDe(t);
+      const y = yDe(llm + rerankMs(t));
+      d += (t === 10 ? 'M' : 'L') + x.toFixed(1) + ' ' + y.toFixed(1) + ' ';
+    }
+    document.getElementById('sla-curva').setAttribute('d', d);
+    const linea = document.getElementById('sla-linea');
+    const ySla = yDe(SLA);
+    linea.setAttribute('y1', ySla);
+    linea.setAttribute('y2', ySla);
+    document.getElementById('sla-etiqueta').setAttribute('y', Math.max(16, ySla - 6));
+    const punto = document.getElementById('sla-punto');
+    punto.setAttribute('cx', xDe(k));
+    punto.setAttribute('cy', yDe(total));
+    punto.setAttribute('fill', entra ? '#2F6FED' : '#C98A08');
+  }
+  ['k', 'llm'].forEach(id => document.getElementById(id).addEventListener('input', drawSla));
+  drawSla();
+})();
+</script>
+</body>
+</html>
