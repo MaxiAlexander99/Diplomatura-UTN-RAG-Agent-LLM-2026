@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clase 3 — Recuperación híbrida y filtrado</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="guia.css">
+</head>
+<body>
+<div class="wrap">
+  <p class="crumb"><a href="../index.html">Guía de estudio</a> · Clase 3</p>
+  <header class="page">
+    <p class="kicker">Clase 3</p>
+    <h1>Recuperación híbrida y filtrado</h1>
+    <p class="lede">La clase 2 dejó un índice que encuentra rápido el punto más cercano. Esta clase muestra cuándo ese punto es el documento equivocado: el embedding junta dos códigos distintos, y también junta dos cláusulas que se parecen como oración y no dicen lo mismo. BM25 recupera la palabra escrita. Los vectores recuperan la paráfrasis. RRF junta los puestos. El filtro decide si lo que llega al modelo es de la categoría pedida.</p>
+  </header>
+
+  <div class="layout">
+    <nav class="toc" aria-label="Contenido de la clase">
+      <p>En esta clase</p>
+      <ol>
+        <li><a href="#como-leer">Cómo leerla</a></li>
+        <li><a href="#ciego">El punto ciego</a></li>
+        <li><a href="#denso">La vía densa</a></li>
+        <li><a href="#bm25">BM25</a></li>
+        <li><a href="#rrf">Fusionar con RRF</a></li>
+        <li><a href="#filtro">Pre-filtro y post-filtro</a></li>
+        <li><a href="#metricas">MRR y NDCG</a></li>
+        <li><a href="#cierre">Autoevaluación</a></li>
+      </ol>
+    </nav>
+
+    <main>
+      <section class="block" id="como-leer">
+        <p class="kicker">Antes de empezar</p>
+        <h2>Cómo leer esta guía</h2>
+        <p>El orden es el de la clase. Los recuadros violetas son definiciones. Los azules son una cuenta que se puede rehacer. Los ámbar marcan una lectura que lleva a la respuesta equivocada. Los verdes son el resultado que hay que poder señalar en la salida de un script.</p>
+        <p>Hace falta la <a href="clase1.html">clase 1</a> en esto: la búsqueda devuelve fragmentos, y el modelo solo ve esos fragmentos. Hace falta la <a href="clase2.html">clase 2</a> en esto: el coseno mide el ángulo, y un índice aproximado encuentra ese vecino más rápido. Esta clase no cambia el índice para arreglar un mal vecino. Cambia la manera de armar la lista.</p>
+        <p>El material original es <a href="../clase3/Recuperaci%C3%B3n%20h%C3%ADbrida%20y%20filtrado.html">Recuperación híbrida y filtrado</a>. Tiene la curva de saturación de BM25, con controles para las repeticiones, k1, b y el largo del documento. Los cinco scripts están en <code>clase3/pruebas/</code>. El <a href="../clase3/README.md">README</a> tiene los comandos. Esta guía contiene la explicación, así que se puede estudiar solo con esta página.</p>
+        <p><code>01</code>, <code>02</code> y <code>03</code> leen el mismo corpus de seis documentos. Se comparan una al lado de la otra. <code>05</code> agrega dos documentos y mide las tres vías. <code>04</code> usa otro corpus, partido en Infraestructura y Finanzas.</p>
+      </section>
+
+      <section class="block" id="ciego">
+        <p class="kicker">Por qué una sola vía no alcanza</p>
+        <h2>El punto ciego del embedding</h2>
+        <p>Un vector junta textos de significado parecido. Eso es lo que la clase 1 quería: “se cortó la conexión” encuentra “se cayó el enlace”. En una base corporativa el mismo mecanismo agrupa cosas que un reglamento no puede agrupar.</p>
+        <h3>Tres maneras de equivocarse</h3>
+        <p><strong>El identificador.</strong> La consulta es el código <code>ERR_CONN_504</code>. Para el modelo, <code>ERR_CONN_504</code> y <code>ERR_AUTH_401</code> son dos fallos críticos con la misma forma de frase. El vecino más cercano suele ser otro código de la misma familia, no el documento que nombra el código pedido. El documento correcto puede quedar tercero. Un coseno alto no significa “encontré ese identificador”. Significa “esto se parece a un error”.</p>
+        <p><strong>La palabra que el modelo no vio.</strong> Un acrónimo o un nombre propio que no estuvo en el preentrenamiento no tiene un lugar propio en el espacio. El modelo lo desarma en pedazos parecidos a otras siglas. <code>ERR_CONN_504</code> no es, para el embedding, una ficha única. Es una secuencia de subpalabras cerca de otras secuencias de “error”.</p>
+        <p><strong>Una palabra cambia la cláusula.</strong> “Hasta 3 días” y “vence a los 30 días” se parecen como oración: las dos hablan de un plazo en días. En un reglamento no dicen lo mismo. Una es la tolerancia de una entrega. La otra es el vencimiento de un contrato. El coseno las acerca. Quien firma o quien entrega necesita la frase exacta, no el tema “días”.</p>
+        <div class="split">
+          <article class="col violet">
+            <span class="tag">Vía dispersa · BM25</span>
+            <p>Cuenta palabras. El vector tiene una coordenada por término del vocabulario, y casi todas valen cero: por eso se llama dispersa. Si el código está escrito igual, ese documento sube, aunque el resto de la frase hable de otra cosa. No entiende sinónimos. “Cayó el enlace” no es “cortó la conexión”.</p>
+          </article>
+          <article class="col blue">
+            <span class="tag">Vía densa · embeddings</span>
+            <p>Las 384 coordenadas están ocupadas. Resuelve sinónimos y paráfrasis. “Se cortó la conexión” encuentra “se cayó el enlace” aunque no compartan los verbos. Pierde el identificador, porque dos códigos de fallo viven en la misma zona del espacio.</p>
+          </article>
+        </div>
+        <div class="call warn">
+          <strong class="lbl">Un índice mejor no separa dos puntos que el modelo puso juntos</strong>
+          <p>HNSW, de la clase 2, encuentra más rápido el vecino. Si el vecino de <code>ERR_CONN_504</code> es <code>ERR_AUTH_401</code>, el grafo más fiel devuelve ese código equivocado, un poco antes. Cambiar m o ef_construct no recupera un identificador que el embedding mezcló. Hay que cambiar la lista, no solo el índice.</p>
+        </div>
+        <p>El modelo denso de los scripts es el multilingüe de la clase 2, <code>paraphrase-multilingual-MiniLM-L12-v2</code>. El del temario, <code>all-MiniLM</code>, se queda corto en español: la paráfrasis de esta clase está escrita en español, y ese modelo no la sostiene. Los embeddings van normalizados, así que el producto punto es el coseno.</p>
+      </section>
+
+      <section class="block" id="denso">
+        <p class="kicker">01_punto_ciego.py</p>
+        <h2>La misma lista, dos consultas</h2>
+        <p>Seis documentos. El script los rankea solo por coseno. No hay BM25 en esta corrida: es el punto ciego a solas.</p>
+        <table>
+          <thead>
+            <tr><th>Id</th><th>Texto</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>conn</code></td><td>Error crítico ERR_CONN_504: el gateway agotó la espera y cortó la conexión con el backend.</td></tr>
+            <tr><td><code>auth</code></td><td>Error crítico ERR_AUTH_401: el token venció y la API rechaza la credencial del usuario.</td></tr>
+            <tr><td><code>para</code></td><td>Se cayó el enlace. Los usuarios no pueden entrar porque el servidor dejó de responder.</td></tr>
+            <tr><td><code>codigo</code></td><td>Procedimiento de guardia: ante ERR_504 se reinicia el gateway y se avisa a redes.</td></tr>
+            <tr><td><code>plazo</code></td><td>Los trabajos se aceptan hasta 3 días después de la fecha límite. Al cuarto día la entrega vale cero.</td></tr>
+            <tr><td><code>biblio</code></td><td>La biblioteca abre de lunes a viernes de 8 a 21. El préstamo de libros dura siete días.</td></tr>
+          </tbody>
+        </table>
+        <h3>Consulta: buscar ERR_CONN_504</h3>
+        <p>El modelo no guarda el código como una ficha. <code>conn</code> y <code>auth</code> empiezan igual —“Error crítico ERR_…”— y describen un fallo. Quedan pegados. El documento que escribe el código exacto puede no salir primero, y la clase muestra que puede quedar tercero. Un coseno alto de <code>auth</code> se lee “se parece a un error”, no “este es el 504 de conexión”. <code>plazo</code> y <code>biblio</code> cierran la lista: hablan de entregas y de la biblioteca, y el coseno los deja abajo.</p>
+        <h3>Consulta: se cortó la conexión con el servidor</h3>
+        <p>Acá la vía densa hace lo que la clase 1 prometió. <code>para</code> no dice “cortó” ni “conexión” ni trae el código. Dice “se cayó el enlace” y “el servidor dejó de responder”. Es la misma caída, y sube. <code>conn</code> también queda arriba, porque describe ese corte con otras palabras. <code>auth</code> baja respecto de la consulta anterior: sigue siendo un fallo, pero de credenciales, no de un enlace caído.</p>
+        <div class="call ok">
+          <strong class="lbl">El contraste</strong>
+          <p>La misma lista y la misma métrica aciertan la paráfrasis y confunden el identificador. Ese par de rankings es el motivo de toda la clase. El tercer decimal del coseno se mueve con la revisión del modelo. El orden —códigos pegados en la primera consulta, paráfrasis arriba en la segunda— es el resultado.</p>
+        </div>
+      </section>
+
+      <section class="block" id="bm25">
+        <p class="kicker">La vía dispersa</p>
+        <h2>Okapi BM25</h2>
+        <p>BM25 es el estándar de la búsqueda por palabras. Parte de TF-IDF y le pone dos frenos.</p>
+        <p>TF-IDF multiplica dos cosas. TF es cuántas veces el término aparece en el documento: repetirlo suma linealmente. IDF es qué tan raro es en el corpus: una palabra que está en todos los documentos casi no pesa, una que está en uno solo pesa mucho. El problema de esa multiplicación es doble. Repetir “el” veinte veces sigue sumando. Un documento largo acumula más apariciones solo por ser largo, y le gana a uno corto que es exactamente sobre el tema.</p>
+        <p>BM25 satura la repetición y descuenta el largo:</p>
+<pre>score(D, Q) = Σ IDF(qᵢ) · [ f·(k1+1) / (f + k1·(1 − b + b·|D| / avgdl)) ]</pre>
+        <ul>
+          <li><strong>f</strong> es cuántas veces el término de la consulta aparece en el documento.</li>
+          <li><strong>k1</strong>, entre 1,2 y 2,0, dice qué tan rápido se satura esa repetición. La librería usa 1,5. El techo al que tiende el corchete, si el documento tiene largo medio, es k1 + 1. Con 1,5, el techo es 2,5.</li>
+          <li><strong>b</strong>, en general 0,75, dice cuánto se penaliza un documento más largo que la media. b = 0 ignora el largo. b = 1 lo descuenta entero.</li>
+          <li><strong>|D| / avgdl</strong> es el largo de este documento dividido por el largo medio del corpus. 1 es un documento típico. 2 es uno que duplica la media.</li>
+          <li><strong>IDF</strong> pesa la rareza. <code>ERR_504</code> pesa. “el” y “en” casi no pesan, porque están en casi todos los documentos.</li>
+        </ul>
+        <div class="call ex">
+          <strong class="lbl">La saturación, con k1 = 1,5 y largo medio</strong>
+          <p>Si el documento mide lo mismo que la media, |D| / avgdl = 1 y el factor de largo vale 1. El corchete queda f · 2,5 / (f + 1,5).</p>
+          <p>Una aparición: 2,5 / 2,5 = 1. Eso es el 40 % del techo 2,5. Dos apariciones: 5 / 3,5 ≈ 1,43. Cinco: 12,5 / 6,5 ≈ 1,92, ya el 77 % del techo. Cuarenta apariciones: 100 / 41,5 ≈ 2,41, pegado al techo. La aparición número 40 casi no suma. La curva de la clase es esa: al principio el término rinde, y después se aplana. Un k1 más alto tarda más en aplanarse.</p>
+          <p>El mismo término, una sola vez, en un documento que duplica la media, con b = 0,75. El factor de largo pasa a 1 − 0,75 + 0,75 · 2 = 1,75. El corchete queda 2,5 / (1 + 1,5 · 1,75) = 2,5 / 3,625 ≈ 0,69. La misma mención, en un texto el doble de largo, aporta 0,69 en lugar de 1. El documento largo no gana por tener más palabras alrededor.</p>
+        </div>
+        <p>El IDF va afuera del corchete y multiplica todo eso. Por eso una aparición de un código raro mueve el ranking, y cinco apariciones de “el” no lo mueven: el corchete de “el” se satura igual, y su IDF es casi cero.</p>
+
+        <h3>02_bm25.py, las mismas dos consultas</h3>
+        <p>El script imprime al arrancar <code>k1 = 1.5</code> y <code>b = 0.75</code>. Son los valores de la librería, no unos elegidos para este corpus. El tokenizador pasa el texto a minúsculas y corta con esta expresión: letras, dígitos, guion bajo y las vocales acentuadas. <code>ERR_CONN_504</code> queda en un solo token, <code>err_conn_504</code>. No se parte en <code>err</code>, <code>conn</code> y <code>504</code>. El acento se conserva: “cortó” de la consulta coincide con “cortó” del documento.</p>
+        <div class="call ok">
+          <strong class="lbl">buscar ERR_CONN_504</strong>
+          <p>La consulta tiene dos tokens: <code>buscar</code> y <code>err_conn_504</code>. “buscar” no está en ningún documento. El código entero solo está en <code>conn</code>. <code>auth</code> tiene <code>err_auth_401</code>, que es otro token: no se lleva ni un punto del código. <code>codigo</code> tiene <code>err_504</code>, también otro token. El resto de los documentos queda en 0. El orden entre los ceros no se lee. El resultado es <code>conn</code> primero, con score positivo. BM25 encuentra el código que el embedding confundió con <code>auth</code>.</p>
+        </div>
+        <div class="call ok">
+          <strong class="lbl">se cortó la conexión con el servidor</strong>
+          <p>Los tokens son: se, cortó, la, conexión, con, el, servidor. <code>conn</code> comparte cortó, la, conexión, con y el. <code>para</code>, que es la frase que mejor cuenta la caída, dice “cayó” y “enlace”: comparte poco más que se, el y servidor. “el”, “la” y “se” están en casi todo el corpus y el IDF los apaga. El score lo mueven “cortó” y “conexión”, que son raras. <code>conn</code> queda primero. <code>para</code> queda detrás. La paráfrasis que el denso subió, BM25 no la ve, porque no comparte las palabras que pesan.</p>
+        </div>
+        <p>Leídos juntos, <code>01</code> y <code>02</code> se reparten las consultas. El denso acierta “se cortó la conexión” y falla el código. BM25 acierta el código y falla la paráfrasis. Ninguna de las dos listas, sola, cubre las dos preguntas.</p>
+      </section>
+
+      <section class="block" id="rrf">
+        <p class="kicker">Juntar listas sin sumar escalas</p>
+        <h2>Reciprocal Rank Fusion</h2>
+        <p>Un coseno vive entre 0 y 1. Un score de BM25 no tiene techo: en este corpus puede ser un número chico, y en un corpus grande puede ser 12 o 40. Sumarlos mezcla dos escalas. Un BM25 de 8 le ganaría a un coseno de 0,9 por el tamaño del número, no porque el documento sea mejor. Normalizar a mano —dividir cada lista por su máximo— depende de ese máximo, que cambia con la consulta, y un solo documento enorme arrastra la escala.</p>
+        <p>RRF no mira los scores. Mira el puesto en cada lista.</p>
+<pre>RRF(d) = Σ 1 / (k + r(d))    con k = 60</pre>
+        <p><code>r(d)</code> es el puesto: 1, 2, 3. La suma recorre las listas que se fusionan. Acá son dos, la de BM25 y la densa. Este k no es el K de “devolvé K documentos”. Es una constante de suavizado. k = 60 es el valor con el que se usa el método, y el que fija la clase. Un puesto 1 aporta 1/61 ≈ 0,0164. Un puesto 2 aporta 1/62 ≈ 0,0161. La diferencia entre primero y segundo es chica a propósito: k grande impide que un primer puesto aislado aplaste al resto.</p>
+        <div class="call ex">
+          <strong class="lbl">Por qué gana el que quedó bien en las dos</strong>
+          <p>Documento A: 1º en BM25 y 500º en vectores. 1/61 + 1/560 ≈ 0,0164 + 0,0018 = 0,018.</p>
+          <p>Documento B: 3º en BM25 y 3º en vectores. 1/63 + 1/63 ≈ 0,0317.</p>
+          <p>B casi duplica a A. Consistente en los dos motores pesa más que un primer puesto en uno solo. El 500º en vectores es, a los efectos de RRF, casi no haber aparecido: 1/560 ya no mueve. El número absoluto, cerca de 0,03, no es una similitud. Ordena la lista fusionada y nada más.</p>
+        </div>
+        <h3>03_hibrido_rrf.py</h3>
+        <p>Mismo corpus de seis. Para cada consulta imprime el top 3 de BM25, el top 3 denso y el top 3 de RRF con el score a cuatro decimales. Las consultas ya no son las de <code>01</code>. Están elegidas para que cada vía aporte un documento distinto.</p>
+        <p><strong>Resolver ERR_504.</strong> El token de BM25 es <code>err_504</code>. Solo <code>codigo</code> lo tiene: “ante ERR_504 se reinicia el gateway”. <code>conn</code> tiene <code>err_conn_504</code>, que es otra cadena, y no se lleva ese punto. BM25 pone <code>codigo</code> primero. El denso acerca varios textos de gateway —<code>codigo</code>, <code>conn</code>, <code>auth</code>— porque todos hablan de un fallo y de un gateway. RRF sostiene a <code>codigo</code> arriba: arranca primero en BM25 y no queda último en el denso. Si solo se mirara el coseno, el procedimiento de guardia competiría con los otros errores y podría no ganar.</p>
+        <p><strong>se cortó la conexión con el servidor.</strong> BM25 sube <code>conn</code>, por “cortó” y “conexión”. El denso sube <code>para</code>, la paráfrasis. RRF deja a los dos en el tope. Una sola vía se habría quedado con uno de los dos, y el modelo habría respondido con la mitad de la historia: o el código del gateway, o el relato de la caída, no los dos.</p>
+        <div class="call warn">
+          <strong class="lbl">Con seis documentos los scores se parecen</strong>
+          <p>1/61 y 1/66 difieren poco. El orden de la línea <code>RRF k=60</code> es lo que se lee, no el cuarto decimal. En un índice de miles de documentos la misma cuenta separa a quien quedó 3º y 3º de quien quedó 1º y 500º, que es el ejemplo de arriba. El script chico muestra el mecanismo. El ejemplo de los puestos 500 muestra por qué el mecanismo existe.</p>
+        </div>
+      </section>
+
+      <section class="block" id="filtro">
+        <p class="kicker">04_filtrado.py</p>
+        <h2>El momento del filtro cambia cuántos documentos llegan</h2>
+        <p>Hasta acá la búsqueda elige por parecido. A veces la persona, o el sistema, pide además una categoría: solo Finanzas, solo este año, solo este archivo. El parecido y la categoría no se resuelven en el mismo paso. El momento en que se aplica el filtro cambia cuántos documentos de la categoría le llegan al modelo.</p>
+        <p>El script arma otra colección, de 12 documentos, en Qdrant en memoria. Ocho son de Infraestructura y hablan de una caída de red. Cuatro son de Finanzas. La categoría viaja en el payload, el metadato que se guarda junto al vector. La consulta es «se cortó la conexión del gateway». Se quieren K = 3 documentos de Finanzas.</p>
+        <table>
+          <thead>
+            <tr><th>Id</th><th>Categoría</th><th>De qué habla</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>i1</code> … <code>i8</code></td><td>Infraestructura</td><td>Gateway, caída, timeout, balanceador, enlace. Son los vecinos naturales de la consulta.</td></tr>
+            <tr><td><code>f1</code></td><td>Finanzas</td><td>Anota la caída de conexión del gateway como costo de indisponibilidad. Es el único de Finanzas que menciona el incidente.</td></tr>
+            <tr><td><code>f2</code>, <code>f3</code>, <code>f4</code></td><td>Finanzas</td><td>Asientos, cierre contable, presupuesto. No describen la caída.</td></tr>
+          </tbody>
+        </table>
+        <p>Qdrant en memoria busca exacto, como en la clase 2. El aviso de “local mode performs exact” está silenciado. El filtro de payload se aplica igual: esta prueba no mide el grafo. Mide en qué momento se descartan las categorías.</p>
+        <div class="split">
+          <article class="col bad">
+            <span class="tag">Post-filtrado</span>
+            <p>Primero se piden los 10 vecinos de toda la colección. Después se tiran los que no son de Finanzas. Los 8 de infraestructura ocupan casi todo ese cupo, porque son los más cercanos a una caída de red. De Finanzas, el único que puede colarse es <code>f1</code>. <code>f2</code>, <code>f3</code> y <code>f4</code> quedan fuera de los 10. Al descartar infraestructura queda 1 documento. Se pidieron 3 y llega 1. El contexto que vería el modelo queda flaco: el filtro corrió después de haber gastado los cupos en la categoría vecina.</p>
+          </article>
+          <article class="col good">
+            <span class="tag">Pre-filtrado</span>
+            <p>Primero se arma la máscara <code>categoria = Finanzas</code>. La búsqueda solo entra a esos cuatro puntos y devuelve 3, todos de Finanzas. <code>f1</code> va primero, porque sí habla de la caída. <code>f2</code>, <code>f3</code> y <code>f4</code> completan el cupo con un coseno más bajo. Ese coseno más bajo es el dato correcto: son lo mejor que hay dentro de la categoría, no los vecinos de toda la colección.</p>
+          </article>
+        </div>
+        <div class="call ok">
+          <strong class="lbl">El número que hay que leer</strong>
+          <p>1 después de filtrar. 3 filtrando antes. El top 10 global explica el 1: está lleno de Infraestructura. Si el post-filtro devolviera 3, el corpus no estaría haciendo su trabajo de demostración. Si el pre-filtro devolviera un documento de infraestructura, el filtro de payload no se habría aplicado.</p>
+        </div>
+        <p>En un índice grande el pre-filtro también evita un problema de recall: los K vecinos globales pueden ser todos de la categoría que no se pidió, y el documento bueno de Finanzas, siendo el mejor de su grupo, nunca entra en esos K. Pedir 10 y después filtrar no lo trae. Filtrar antes sí, porque el cupo de 3 se gasta adentro del grupo.</p>
+      </section>
+
+      <section class="block" id="metricas">
+        <p class="kicker">05_benchmark.py</p>
+        <h2>MRR@10 y NDCG@10</h2>
+        <p>Cambiar el índice no recupera un código si el embedding lo mezcló. El laboratorio compara tres escenarios sobre las mismas consultas: solo denso, solo BM25, e híbrido con RRF. El corpus suma, a los seis de antes, <code>contrato</code> (“vence a los 30 días”) y <code>amort</code> (la amortización de un pasivo). Ocho documentos. Seis consultas. Cada una tiene un solo documento relevante.</p>
+        <p>El corpus cabe en menos de 10, así que el corte <code>@10</code> no deja a nadie afuera. El puesto que se imprime es el de la lista entera. “Fuera del ranking” no aparece con estos datos. En un índice real, un relevante más allá del puesto 10 aportaría 0 a las dos métricas. Acá el <code>@10</code> es la definición que se va a usar en grande, aplicada a un corpus chico.</p>
+        <table>
+          <thead>
+            <tr><th>Consulta</th><th>Relevante</th><th>Qué tiene que pasar</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>ERR_CONN_504</code></td><td><code>conn</code></td><td>BM25 e híbrido en el puesto 1. El denso lo mezcla con otros fallos y lo baja.</td></tr>
+            <tr><td><code>Resolver ERR_504</code></td><td><code>codigo</code></td><td>BM25 lo toma por el token <code>err_504</code>. El denso lo acerca a otros textos de gateway.</td></tr>
+            <tr><td><code>token vencido ERR_AUTH_401</code></td><td><code>auth</code></td><td>Las dos vías pueden acertar: el código es de BM25 y “token vencido” está escrito en el documento, así que el denso también tiene de dónde agarrarse.</td></tr>
+            <tr><td><code>se cortó la conexión con el servidor</code></td><td><code>para</code></td><td>El denso la sube. BM25 prefiere <code>conn</code>, que sí dice “cortó la conexión”.</td></tr>
+            <tr><td><code>¿cuántos días de retraso se aceptan en una entrega?</code></td><td><code>plazo</code></td><td>El denso une “retraso” y “entrega” con “fecha límite” y “3 días”. BM25 se queda en las palabras sueltas: “días” también está en <code>biblio</code> (“siete días”) y en <code>contrato</code> (“30 días”). “Hasta 3 días” y “vence a los 30 días” son el caso de la cláusula que se parece y no dice lo mismo.</td></tr>
+            <tr><td><code>¿dónde se registra la amortización de un pasivo?</code></td><td><code>amort</code></td><td>Las dos pueden acertar, porque “amortización” y “pasivo” están escritos en ese documento. No hace falta paráfrasis ni un código raro.</td></tr>
+          </tbody>
+        </table>
+        <h3>MRR@10</h3>
+        <p>Mean Reciprocal Rank. Para cada consulta se toma el puesto del primer acierto, se hace 1 / puesto, y se promedia entre las seis. Solo se mira dentro de los 10 primeros. Puesto 1 vale 1. Puesto 2 vale 0,5. Puesto 3 vale 0,333. Puesto 4 vale 0,25. Si no aparece, vale 0. Bajar del 1 al 2 parte el puntaje a la mitad. Es una métrica dura con el primer puesto, que es lo que ve el modelo si K es chico.</p>
+        <h3>NDCG@10</h3>
+        <p>Con un solo documento relevante, y relevancia 1 para ese documento y 0 para el resto, la fórmula se simplifica. Si el acierto cae en el puesto r:</p>
+<pre>NDCG@10 = 1 / log₂(r + 1)</pre>
+        <p>Puesto 1: 1 / log₂(2) = 1. Puesto 2: 1 / log₂(3) ≈ 0,631. Puesto 3: 1 / log₂(4) = 0,5. Puesto 4: 1 / log₂(5) ≈ 0,431. Bajar un puesto descuenta menos que en el MRR, y el descuento se aplana: del 3 al 4 se pierde poco comparado con lo que el MRR pierde del 1 al 2. Las dos métricas premian subir el acierto. No premian lo mismo. Un sistema que siempre deja el relevante segundo se ve peor en MRR (0,5) que en NDCG (0,631).</p>
+        <div class="call ex">
+          <strong class="lbl">De un puesto a la tabla</strong>
+          <p>Si en una consulta el denso dejó el relevante en el puesto 3, esa consulta aporta 1/3 ≈ 0,333 al MRR y 0,5 al NDCG. La tabla del script es la media de los seis aportes de cada escenario, redondeada a tres decimales. Se puede rehacer a mano con los puestos que el script imprime encima de la tabla. No hace falta memorizar el promedio de una corrida: el tercer decimal se mueve si el modelo reordena un puesto.</p>
+        </div>
+        <div class="call ok">
+          <strong class="lbl">Por qué el híbrido queda arriba en el promedio</strong>
+          <p>En una consulta suelta el híbrido puede empatar con la vía que ya había acertado, o quedar un puesto detrás: RRF premia a quien anda bien en las dos listas, y a veces eso no copia el primer puesto de la vía ganadora. En el promedio se ve el diseño de las seis. El denso se cae en las consultas con código. BM25 se cae en las paráfrasis, donde las palabras no coinciden. El híbrido cubre los dos grupos, y por eso sus dos promedios son los altos de la tabla. Un índice más preciso, sin esta fusión, seguiría devolviendo el vecino denso equivocado.</p>
+        </div>
+        <h3>Cómo correr las cinco pruebas</h3>
+        <p>Python 3.10 o más nuevo. Desde <code>clase3/pruebas</code>:</p>
+<pre>python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+python 01_punto_ciego.py
+python 02_bm25.py
+python 03_hibrido_rrf.py
+python 04_filtrado.py
+python 05_benchmark.py</pre>
+        <p>En Windows el entorno se activa con <code>.venv\Scripts\activate</code>. <code>sentence-transformers</code> es el modelo denso. <code>rank-bm25</code> es Okapi. <code>qdrant-client</code> es el filtro. <code>numpy</code> ordena. <code>pandas</code> imprime la tabla de <code>05</code>. <code>02</code> no baja un modelo. La primera corrida de los otros necesita internet. No hay servidor ni API key.</p>
+      </section>
+
+      <section class="block" id="cierre">
+        <p class="kicker">Sin mirar la página</p>
+        <h2>Autoevaluación</h2>
+        <p>Diez preguntas. Elegí una opción y seguí hasta el final: ahí aparece el resultado y, si hace falta, las secciones que conviene volver a leer. Ocho aciertos o más: la clase quedó. Entre cinco y siete: repasá las que fallaste. Menos de cinco: releé esas secciones antes de reintentar.</p>
+        <div id="quiz"></div>
+        <p class="muted">Material de la clase: la página <a href="../clase3/Recuperaci%C3%B3n%20h%C3%ADbrida%20y%20filtrado.html">Recuperación híbrida y filtrado</a> y el <a href="../clase3/README.md">README</a> con los comandos. Si hace falta el coseno o el índice, están en la <a href="clase2.html">clase 2</a>. La <a href="clase4.html">clase 4</a> sigue cuando la consulta es una pregunta corta y el pasaje que responde queda detrás de otra pregunta.</p>
+      </section>
+    </main>
+  </div>
+</div>
+<script>
+(() => {
+  const links = [...document.querySelectorAll('.toc a')];
+  const sections = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  if (!('IntersectionObserver' in window)) return;
+  const visible = new Set();
+  const obs = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) visible.add(entry.target);
+      else visible.delete(entry.target);
+    });
+    const current = sections.find(s => visible.has(s));
+    links.forEach(a => {
+      const on = current && a.getAttribute('href') === '#' + current.id;
+      if (on) a.setAttribute('aria-current', 'true');
+      else a.removeAttribute('aria-current');
+    });
+  }, { rootMargin: '-10% 0px -70% 0px', threshold: 0 });
+  sections.forEach(s => obs.observe(s));
+})();
+
+(() => {
+  const preguntas = [
+    {
+      texto: 'La consulta es «buscar ERR_CONN_504». El coseno deja a auth muy arriba, al lado de conn. ¿Qué significa ese puesto?',
+      opciones: [
+        'Que BM25 partió el código en tres tokens y auth también tiene «err».',
+        'Que para el modelo los dos son un fallo crítico con la misma forma. Un coseno alto no significa que encontró ese código.',
+        'Que RRF sumó los puestos y empató los dos documentos.',
+        'Que el filtro de Finanzas los dejó en la misma categoría.'
+      ],
+      correcta: 1,
+      seccion: 'denso',
+      nombre: 'La vía densa'
+    },
+    {
+      texto: 'La consulta es «se cortó la conexión con el servidor», y solo se mira el ranking denso. ¿Qué se espera?',
+      opciones: [
+        'para sube: es la misma caída con otras palabras. conn también queda arriba. auth baja respecto de la consulta por el código.',
+        'para queda abajo, porque no dice «cortó» ni «conexión».',
+        'Solo conn puede subir, porque es el único que tiene un código.',
+        'biblio queda primera, porque habla de días y de horarios.'
+      ],
+      correcta: 0,
+      seccion: 'denso',
+      nombre: 'La vía densa'
+    },
+    {
+      texto: 'BM25 rankea «buscar ERR_CONN_504». El tokenizador deja el código entero. ¿Qué score tiene cada documento?',
+      opciones: [
+        'auth queda primero, porque también es un error crítico.',
+        'conn y codigo empatan, porque los dos tienen «504».',
+        'Solo conn tiene score positivo: el token es err_conn_504 y nadie más lo tiene. El resto queda en 0.',
+        'para gana, porque es la paráfrasis de una caída.'
+      ],
+      correcta: 2,
+      seccion: 'bm25',
+      nombre: 'BM25'
+    },
+    {
+      texto: 'k1 = 1,5 y el documento tiene el largo medio del corpus. ¿Qué hace repetir el término 40 veces, frente a mencionarlo una sola vez?',
+      opciones: [
+        'Suma 40 veces lo que sumó la primera aparición.',
+        'La primera aparición ya cubre una fracción grande del techo, que es 2,5. La número 40 casi no agrega: la curva se aplanó.',
+        'k1 premia al documento más largo, así que 40 apariciones valen menos que una.',
+        'k1 es el puesto de RRF, y 1,5 no se usa en BM25.'
+      ],
+      correcta: 1,
+      seccion: 'bm25',
+      nombre: 'BM25'
+    },
+    {
+      texto: 'La misma consulta, «se cortó la conexión con el servidor», ahora con BM25. ¿Quién queda primero, y por qué para no?',
+      opciones: [
+        'conn, porque comparte «cortó» y «conexión». para dice «cayó» y «enlace», y esas palabras no están en la consulta.',
+        'para, porque es la mejor paráfrasis y BM25 entiende sinónimos.',
+        'Los dos quedan en 0, porque el tokenizador se come la ó de «cortó».',
+        'auth, por el IDF de la palabra «error».'
+      ],
+      correcta: 0,
+      seccion: 'bm25',
+      nombre: 'BM25'
+    },
+    {
+      texto: 'Con k = 60, el documento A es 1º en BM25 y 500º en vectores. B es 3º en las dos listas. ¿Quién gana, y por qué no se suman los scores?',
+      opciones: [
+        'A, porque un primer puesto vale más que cualquier consistencia.',
+        'B. 1/63 + 1/63 ≈ 0,032 contra 1/61 + 1/560 ≈ 0,018. Un coseno y un BM25 viven en escalas distintas: RRF mira puestos.',
+        'Se suman el coseno y el BM25, y gana el número más grande.',
+        'Empatan, porque k = 60 aplana todos los puestos al mismo valor.'
+      ],
+      correcta: 1,
+      seccion: 'rrf',
+      nombre: 'Fusionar con RRF'
+    },
+    {
+      texto: 'La consulta del híbrido es «Resolver ERR_504». ¿Qué hace BM25 con conn y con codigo?',
+      opciones: [
+        'Pone conn primero, porque err_conn_504 contiene el número 504.',
+        'Ignora los códigos y pone biblio, que es el documento más corto.',
+        'Pone codigo primero. El token es err_504. conn tiene err_conn_504, que es otro token.',
+        'Suma el score de BM25 con el coseno y por eso gana auth.'
+      ],
+      correcta: 2,
+      seccion: 'rrf',
+      nombre: 'Fusionar con RRF'
+    },
+    {
+      texto: 'La consulta es una caída de red y se piden 3 documentos de Finanzas. Hay 8 de Infraestructura, muy cercanos, y 4 de Finanzas. ¿Qué devuelve cada filtro?',
+      opciones: [
+        'Los dos devuelven 3 documentos de Finanzas.',
+        'El post-filtro, sobre el top 10 global, deja 1 (f1). El pre-filtro devuelve 3, todos de Finanzas. El coseno más bajo de esos 3 es lo mejor dentro de la categoría.',
+        'El pre-filtro devuelve los 8 de infraestructura, porque son los más cercanos.',
+        'Qdrant en memoria no aplica el filtro de payload.'
+      ],
+      correcta: 1,
+      seccion: 'filtro',
+      nombre: 'Pre-filtro y post-filtro'
+    },
+    {
+      texto: 'En una consulta, el único relevante quedó en el puesto 2. ¿Cuánto aportan MRR y NDCG en esa consulta?',
+      opciones: [
+        'MRR vale 0,5. NDCG vale 1 / log₂(3) ≈ 0,631.',
+        'Los dos valen 1, porque el acierto está dentro del top 10.',
+        'MRR vale 0,5 y NDCG vale 0,5.',
+        'Los dos valen 0: @10 solo mira el puesto 1.'
+      ],
+      correcta: 0,
+      seccion: 'metricas',
+      nombre: 'MRR y NDCG'
+    },
+    {
+      texto: 'El denso mezcló ERR_CONN_504 con ERR_AUTH_401. ¿Qué lo arregla?',
+      opciones: [
+        'Subir m y ef_construct del HNSW, para que el índice separe los dos códigos.',
+        'Pasar de coseno a distancia L2, que sí distingue identificadores.',
+        'BM25 recupera el código escrito. El denso recupera la paráfrasis. RRF junta los puestos. Un índice más fiel sigue devolviendo el punto que el embedding puso cerca.',
+        'Post-filtrar los 10 vecinos y quedarse con los de Finanzas.'
+      ],
+      correcta: 2,
+      seccion: 'metricas',
+      nombre: 'MRR y NDCG'
+    }
+  ];
+
+  const raiz = document.getElementById('quiz');
+  let paso = 0;
+  const respuestas = preguntas.map(() => null);
+
+  function boton(texto, clase) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn' + (clase ? ' ' + clase : '');
+    b.textContent = texto;
+    return b;
+  }
+
+  function pintarPregunta() {
+    raiz.textContent = '';
+    const p = preguntas[paso];
+    const prog = document.createElement('div');
+    prog.className = 'quiz-progress';
+    const etiqueta = document.createElement('p');
+    etiqueta.textContent = 'Pregunta ' + (paso + 1) + ' de ' + preguntas.length;
+    const barra = document.createElement('div');
+    barra.className = 'quiz-bar';
+    const lleno = document.createElement('i');
+    lleno.style.width = ((paso + 1) / preguntas.length * 100) + '%';
+    barra.append(lleno);
+    prog.append(etiqueta, barra);
+
+    const pregunta = document.createElement('p');
+    pregunta.className = 'quiz-q';
+    pregunta.id = 'quiz-q';
+    pregunta.textContent = p.texto;
+
+    const field = document.createElement('fieldset');
+    field.className = 'quiz-opts';
+    const legend = document.createElement('legend');
+    legend.textContent = p.texto;
+    field.append(legend);
+    p.opciones.forEach((texto, i) => {
+      const label = document.createElement('label');
+      label.className = 'quiz-opt';
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'opcion';
+      input.value = String(i);
+      if (respuestas[paso] === i) input.checked = true;
+      input.addEventListener('change', () => {
+        respuestas[paso] = i;
+        siguiente.disabled = false;
+      });
+      const span = document.createElement('span');
+      span.textContent = texto;
+      label.append(input, span);
+      field.append(label);
+    });
+
+    const nav = document.createElement('div');
+    nav.className = 'quiz-nav';
+    const siguiente = boton(paso === preguntas.length - 1 ? 'Ver resultado' : 'Siguiente');
+    siguiente.disabled = respuestas[paso] === null;
+    siguiente.addEventListener('click', () => {
+      if (respuestas[paso] === null) return;
+      if (paso === preguntas.length - 1) pintarResultado();
+      else { paso += 1; pintarPregunta(); }
+    });
+    nav.append(siguiente);
+    if (paso > 0) {
+      const atras = boton('Anterior', 'ghost');
+      atras.addEventListener('click', () => { paso -= 1; pintarPregunta(); });
+      nav.prepend(atras);
+    }
+    raiz.append(prog, pregunta, field, nav);
+  }
+
+  function veredicto(aciertos) {
+    const n = preguntas.length;
+    if (aciertos >= 8) {
+      return {
+        clase: 'ok',
+        titulo: aciertos + ' de ' + n + '. La clase quedó.',
+        detalle: aciertos === n
+          ? 'Podés seguir. El resultado no marca ninguna sección para repasar.'
+          : 'Podés seguir. Si querés dejarla redonda, las de abajo son las que fallaste.'
+      };
+    }
+    if (aciertos >= 5) {
+      return {
+        clase: 'warn',
+        titulo: aciertos + ' de ' + n + '. Conviene repasar antes de seguir.',
+        detalle: 'La clase todavía no quedó. Volvé a leer las secciones de abajo y después reintentá.'
+      };
+    }
+    return {
+      clase: 'warn',
+      titulo: aciertos + ' de ' + n + '. Conviene releer la clase.',
+      detalle: 'Empezá por las secciones de abajo. Cuando las vuelvas a leer, reintentá la autoevaluación.'
+    };
+  }
+
+  function pintarResultado() {
+    raiz.textContent = '';
+    const fallos = preguntas
+      .map((p, i) => ({ p, elegida: respuestas[i] }))
+      .filter(item => item.elegida !== item.p.correcta);
+    const aciertos = preguntas.length - fallos.length;
+    const v = veredicto(aciertos);
+    const caja = document.createElement('div');
+    caja.className = 'call quiz-result ' + v.clase;
+    caja.setAttribute('role', 'status');
+    const titulo = document.createElement('strong');
+    titulo.className = 'lbl';
+    titulo.textContent = v.clase === 'ok' ? 'Podés seguir' : 'Repasá';
+    const h = document.createElement('p');
+    const fuerte = document.createElement('b');
+    fuerte.textContent = v.titulo;
+    h.append(fuerte);
+    const detalle = document.createElement('p');
+    detalle.textContent = v.detalle;
+    caja.append(titulo, h, detalle);
+    const nav = document.createElement('div');
+    nav.className = 'quiz-nav';
+    const otra = boton('Volver a intentar', 'ghost');
+    otra.addEventListener('click', () => {
+      paso = 0;
+      respuestas.fill(null);
+      pintarPregunta();
+    });
+    nav.append(otra);
+    raiz.append(caja);
+    if (fallos.length) {
+      const lista = document.createElement('ul');
+      lista.className = 'quiz-miss';
+      fallos.forEach(item => {
+        const li = document.createElement('li');
+        const enlace = document.createElement('a');
+        enlace.href = '#' + item.p.seccion;
+        enlace.textContent = item.p.nombre;
+        const porque = document.createElement('p');
+        porque.textContent = 'Elegiste: ' + item.p.opciones[item.elegida] + ' La respuesta de la clase es: ' + item.p.opciones[item.p.correcta];
+        li.append(enlace, porque);
+        lista.append(li);
+      });
+      raiz.append(lista);
+    }
+    raiz.append(nav);
+    caja.scrollIntoView({ block: 'nearest' });
+  }
+
+  pintarPregunta();
+})();
+</script>
+</body>
+</html>

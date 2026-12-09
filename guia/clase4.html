@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clase 4 — Re-ranking y transformación</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="guia.css">
+</head>
+<body>
+<div class="wrap">
+  <p class="crumb"><a href="../index.html">Guía de estudio</a> · Clase 4</p>
+  <header class="page">
+    <p class="kicker">Clase 4</p>
+    <h1>Re-ranking y transformación de la consulta</h1>
+    <p class="lede">La clase 3 armó una lista mejor cuando el problema era un código exacto o una paráfrasis. Esta clase parte de otro fallo: la consulta llega corta, a veces con un pronombre del chat, y en forma de pregunta. El manual afirma. El vecino más cercano suele ser otra pregunta, y el párrafo que dice cómo arreglarlo queda atrás. Reescribir la pregunta, buscar con un párrafo hipotético y reordenar un puñado de candidatos con un cross-encoder suben el pasaje que responde.</p>
+  </header>
+
+  <div class="layout">
+    <nav class="toc" aria-label="Contenido de la clase">
+      <p>En esta clase</p>
+      <ol>
+        <li><a href="#como-leer">Cómo leerla</a></li>
+        <li><a href="#asimetria">La pregunta y el manual</a></li>
+        <li><a href="#reescritura">Reescritura y multi-query</a></li>
+        <li><a href="#hyde">HyDE</a></li>
+        <li><a href="#embudo">Embudo de dos etapas</a></li>
+        <li><a href="#latencia">Latencia y SLA</a></li>
+        <li><a href="#cierre">Autoevaluación</a></li>
+      </ol>
+    </nav>
+
+    <main>
+      <section class="block" id="como-leer">
+        <p class="kicker">Antes de empezar</p>
+        <h2>Cómo leer esta guía</h2>
+        <p>El orden es el de la clase. Los recuadros violetas son definiciones. Los azules son una cuenta que se puede rehacer. Los ámbar marcan una lectura que lleva a la respuesta equivocada. Los verdes son el resultado que hay que poder señalar en la salida de un script.</p>
+        <p>Hace falta la <a href="clase1.html">clase 1</a> en esto: el modelo solo ve los fragmentos que la búsqueda le entrega. Si el primer fragmento es otra pregunta, o un remedio inventado, eso es lo que tiene para contestar. Hace falta la <a href="clase2.html">clase 2</a> en esto: el coseno mide el ángulo entre dos vectores ya normalizados, y el producto punto de esos vectores es el coseno. Hace falta la <a href="clase3.html">clase 3</a> para no mezclar los problemas: allá el embedding juntaba dos códigos distintos, y BM25 más RRF cambiaban la lista. Acá los textos ya comparten “proxy”, “timeout” y “504”. El fallo es de forma, de pronombre y de si el pasaje responde.</p>
+        <p>El material original es <a href="../clase4/Re-ranking%20y%20transformaci%C3%B3n.html">Re-ranking y transformación</a>. Tiene el contraste de los dos cosenos, la unión de las tres formulaciones y la curva de latencia. Los cinco scripts están en <code>clase4/pruebas/</code>. El <a href="../clase4/README.md">README</a> tiene los comandos y las tablas de referencia. Esta guía contiene la explicación, así que se puede estudiar solo con esta página. Correr los scripts confirma el orden en tu máquina. No hace falta correrlos para entender la clase.</p>
+        <p>En el temario, un LLM reescribe la pregunta y redacta el párrafo de HyDE. En estos archivos esas frases están escritas a mano, para que el ranking se vea sin una API key. El bi-encoder y el cross-encoder corren en la máquina. <code>01</code>, <code>02</code> y <code>03</code> usan el mismo modelo denso de las clases 2 y 3, <code>paraphrase-multilingual-MiniLM-L12-v2</code>, con embeddings normalizados. <code>04</code> y <code>05</code> agregan el cross-encoder <code>cross-encoder/ms-marco-MiniLM-L-6-v2</code>.</p>
+        <p>Los corpus no son el mismo archivo repetido. <code>01</code> tiene siete textos. <code>02</code> agrega el arancel, el estacionamiento, el clúster y el pasaje del gateway, y no trae el de la red. <code>03</code> vuelve a un corpus corto, con gateway y sin la licencia. <code>04</code> cambia los identificadores y el texto: <code>pregunta</code> y <code>arreglo</code> no son los mismos registros que <code>faq</code> y <code>fix</code>. <code>05</code> ni siquiera rankea ese manual: arma 200 líneas de una plantilla y mide tiempo.</p>
+      </section>
+
+      <section class="block" id="asimetria">
+        <p class="kicker">01_asimetria.py</p>
+        <h2>La pregunta no se parece al manual</h2>
+        <p>El cuello de botella, en esta clase, es la consulta. Llega ambigua, a veces arrastra un pronombre del turno anterior, y está escrita como pregunta. El documento que hay que recuperar es una afirmación del manual. El bi-encoder codifica cada texto por su lado. Dos preguntas cortas quedan más cerca entre sí que la pregunta y el procedimiento.</p>
+        <h3>Tres diferencias que mueven el coseno</h3>
+        <p><strong>La forma.</strong> “¿Cómo arreglo…?” interroga. “Para solucionar…, incremente… y reinicie” afirma. Esa diferencia de forma ya es una dirección distinta en el espacio. El modelo de la <a href="clase2.html">clase 2</a> acerca paráfrasis. Una pregunta y otra pregunta son paráfrasis una de la otra. Una pregunta y un procedimiento no lo son.</p>
+        <p><strong>De qué está hecho el vector.</strong> La clase 2 mostró que, con el vector normalizado, el coseno no premia al texto más largo: la magnitud se cancela y queda el ángulo. El largo importa acá por otra razón. Una línea de pregunta está hecha, casi toda, de la forma interrogativa más “proxy”, “timeout” y “504”. Un párrafo de manual está hecho del remedio: Nginx, <code>proxy_read_timeout</code>, 300 segundos, reiniciar el servicio. Son contenidos distintos, así que apuntan a lugares distintos. No es que el coseno castigue los caracteres de más.</p>
+        <p><strong>El pronombre.</strong> “¿Y cuánto cuesta?” depende del turno anterior. El índice no lee el chat. Solo ve la cadena que se le embebe. Si esa cadena no dice “Enterprise”, el vector no tiene Enterprise adentro. Eso se mide en la sección siguiente. Esta sección mide la forma, con una pregunta que ya nombra el problema.</p>
+        <div class="call ex">
+          <strong class="lbl">Qué hace el bi-encoder, paso a paso</strong>
+          <p>Un bi-encoder es dos usos del mismo modelo. El documento entra solo y sale un vector, que se puede guardar en el índice de la clase 2. La consulta entra sola, en el momento de la pregunta, y sale otro vector. La búsqueda es el coseno entre esos dos. Los tokens de la pregunta y los del documento no se ven: no hay una atención que cruce de “cómo arreglo” hacia “reinicie el servicio”. Por eso escala a muchos documentos —el vector del manual se calcula una vez— y por eso confunde dos textos que se parecen como frase aunque uno no responda al otro.</p>
+        </div>
+        <h3>El corpus de la asimetría</h3>
+        <p>Siete documentos. La consulta es <em>¿Cómo arreglo el timeout 504 en mi proxy?</em></p>
+        <table>
+          <thead>
+            <tr><th>Id</th><th>Texto</th><th>Qué papel cumple</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>faq</code></td><td>¿Qué hago si el proxy devuelve un timeout 504?</td><td>Otra pregunta. Misma forma, mismas palabras clave.</td></tr>
+            <tr><td><code>fix</code></td><td>Para solucionar timeouts en Nginx, incremente proxy_read_timeout a 300 segundos en el bloque del proxy y reinicie el servicio.</td><td>El procedimiento. Esto es lo que responde.</td></tr>
+            <tr><td><code>directiva</code></td><td>La directiva proxy_read_timeout de Nginx fija cuántos segundos el proxy espera la lectura del upstream.</td><td>Qué significa la directiva. No dice el arreglo.</td></tr>
+            <tr><td><code>causa</code></td><td>El error 504 Gateway Timeout suele deberse a un Nginx mal configurado que no espera al backend.</td><td>Por qué aparece. Tampoco dice cómo subirlo.</td></tr>
+            <tr><td><code>k8s</code></td><td>Para configurar el clúster de Kubernetes, utilice kubeadm init y una red de pods.</td><td>Otro procedimiento, de otro tema.</td></tr>
+            <tr><td><code>red</code></td><td>La configuración de red requiere ajustar las interfaces en /etc/network/interfaces.</td><td>Configuración, sin el 504.</td></tr>
+            <tr><td><code>enterprise</code></td><td>El costo de la licencia Enterprise de la base de datos es de 2400 dólares por nodo al año e incluye soporte 24/7.</td><td>Un precio. No tiene nada que ver con el proxy.</td></tr>
+          </tbody>
+        </table>
+        <h3>La cabeza del ranking</h3>
+        <p>En la corrida de referencia del material, con este modelo, el orden de arriba es este. El tercer decimal se mueve con otra revisión del modelo. El orden es el resultado de la prueba.</p>
+        <table>
+          <thead>
+            <tr><th>Puesto</th><th>Id</th><th>Coseno</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td><code>faq</code></td><td>0,931</td></tr>
+            <tr><td>2</td><td><code>fix</code></td><td>0,723</td></tr>
+            <tr><td>3</td><td><code>directiva</code></td><td>0,633</td></tr>
+            <tr><td>4</td><td><code>causa</code></td><td>0,508</td></tr>
+          </tbody>
+        </table>
+        <p><code>k8s</code>, <code>red</code> y <code>enterprise</code> cierran la lista, con cosenos claramente más bajos: hablan de otra cosa. El script imprime el número de cada uno. Esta guía no fija esos tres decimales.</p>
+        <div class="call ok">
+          <strong class="lbl">0,931 contra 0,723</strong>
+          <p><code>faq</code> gana porque comparte la forma. Las dos frases preguntan, son cortas y nombran proxy y timeout. <code>fix</code> es el pasaje que responde, y queda segundo: es una afirmación larga, con el detalle del manual. Un 0,93 contra un 0,72 es una brecha real, no un empate. Un coseno alto, en esta consulta, se lee “se parece a la pregunta”. No se lee “este párrafo la contesta”.</p>
+        </div>
+        <div class="call warn">
+          <strong class="lbl">Un índice más fiel no cierra esta brecha</strong>
+          <p>HNSW, de la clase 2, encuentra más rápido el vecino que el embedding calculó. Si ese vecino es <code>faq</code>, el grafo devuelve <code>faq</code>. Subir m o ef_construct no hace que una pregunta se parezca a un procedimiento: los dos vectores se calcularon por separado, y el ángulo ya quedó así. Cambiar de modelo de embedding obligaría a reindexar, como en la clase 2. Esta clase no cambia el modelo de los documentos. Cambia el texto que se embebe como consulta, y después reordena un puñado de candidatos con otra red.</p>
+        </div>
+      </section>
+
+      <section class="block" id="reescritura">
+        <p class="kicker">02_reescritura.py</p>
+        <h2>Reescribir, y buscar varias veces</h2>
+        <p>Un LLM rápido se sienta entre la persona y el índice. Recibe el historial y devuelve una pregunta que se entiende sola, o varias formulaciones de la misma duda. El índice sigue siendo el de siempre: cambió la cadena que entra al bi-encoder, no los vectores guardados. No hay que reindexar.</p>
+        <p>En el script las frases ya están escritas. El temario se las pediría a un modelo. La corrida no necesita credencial, y el ranking no depende de que el LLM redacte distinto cada vez.</p>
+        <h3>La pregunta que depende del chat</h3>
+        <p>El historial tiene tres turnos:</p>
+        <table>
+          <thead>
+            <tr><th>Quién</th><th>Dice</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Usuario</td><td>Quiero la licencia Enterprise de la base.</td></tr>
+            <tr><td>Asistente</td><td>La Enterprise incluye soporte 24/7 y clúster.</td></tr>
+            <tr><td>Usuario</td><td>¿Y cuánto cuesta?</td></tr>
+          </tbody>
+        </table>
+        <p>Una persona lee “cuesta” y sabe que habla de la licencia, porque acaba de leer los dos turnos. El bi-encoder, si se le pasa solo el tercer turno, no. El corpus de este script suma, a los textos del proxy, estos cuatro:</p>
+        <table>
+          <thead>
+            <tr><th>Id</th><th>Texto</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>enterprise</code></td><td>El costo de la licencia Enterprise de la base de datos es de 2400 dólares por nodo al año e incluye soporte 24/7.</td></tr>
+            <tr><td><code>curso</code></td><td>¿Cuánto cuesta? El arancel del curso de administración sale 180 dólares e incluye el material.</td></tr>
+            <tr><td><code>hora</code></td><td>El estacionamiento del campus cuesta 5 dólares la hora.</td></tr>
+            <tr><td><code>cluster</code></td><td>La edición Enterprise incluye clúster activo-activo y soporte 24/7, además de la licencia base.</td></tr>
+            <tr><td><code>upstream</code></td><td>Cuando el backend tarda, el gateway corta la conexión. Conviene alargar la espera de lectura antes de reintentar.</td></tr>
+          </tbody>
+        </table>
+        <p><code>curso</code> está escrito, él también, como “¿Cuánto cuesta?”. <code>hora</code> es otro precio, de otra cosa. <code>cluster</code> nombra Enterprise y no dice el monto. <code>enterprise</code> es el documento que responde.</p>
+        <div class="split">
+          <article class="col amber">
+            <span class="tag">Consulta cruda</span>
+            <p class="formula">¿Y cuánto cuesta?</p>
+            <p>El top 3 lo encabeza <code>curso</code>, con coseno 0,639: el arancel de administración, escrito como otra pregunta de precio. <code>enterprise</code> queda segunda. <code>hora</code> puede aparecer en el top 3. La única señal de la frase es un precio, y el estacionamiento también es un precio. La pregunta, sola, no dice de qué costo habla.</p>
+          </article>
+          <article class="col green">
+            <span class="tag">Consulta reescrita</span>
+            <p class="formula">¿Cuál es el costo de la licencia Enterprise de la base de datos?</p>
+            <p><code>enterprise</code> pasa al primer puesto, con coseno 0,861. La frase ya nombra el producto y el costo. No necesita el turno anterior. El embedding recibe el antecedente que el pronombre se había llevado.</p>
+          </article>
+        </div>
+        <div class="call ex">
+          <strong class="lbl">Qué salto es, y cuál no</strong>
+          <p>0,639 es el coseno de <code>curso</code> con la pregunta cruda. 0,861 es el coseno de <code>enterprise</code> con la pregunta reescrita. El salto que muestra la clase va del documento equivocado, en la consulta corta, al documento correcto, en la consulta autónoma. No es el antes y el después del mismo documento: el script no imprime, en el material de referencia, el coseno que tenía <code>enterprise</code> cuando la pregunta era solo “¿Y cuánto cuesta?”. Imprime que iba segunda, detrás de 0,639.</p>
+        </div>
+        <div class="call warn">
+          <strong class="lbl">Reescribir no es acordarse del chat dentro del índice</strong>
+          <p>El vector guardado de <code>enterprise</code> no cambia. Lo que cambia es la consulta que se embebe en ese momento. Si la reescritura se olvida de “Enterprise” y deja “¿Cuánto cuesta el curso?”, el mismo mecanismo va a subir <code>curso</code>, con toda razón. La calidad de la frase reescrita es la calidad de la búsqueda.</p>
+        </div>
+
+        <h3>Tres formulaciones, una unión</h3>
+        <p>La segunda parte del script vuelve al timeout. En vez de una sola pregunta, arma tres maneras de decir la misma duda. Cada una aporta su top 3. La unión conserva el orden de aparición y descarta los repetidos. No suma cosenos. No es el RRF de la clase 3: allá se fusionaban puestos de dos motores distintos con 1/(60 + puesto). Acá hay un solo motor, tres consultas, y una lista de pasajes únicos para mostrarle al modelo.</p>
+        <table>
+          <thead>
+            <tr><th>Nombre</th><th>Consulta</th><th>Top 3</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>original</code></td><td>¿Cómo arreglo el timeout 504 en mi proxy?</td><td><code>faq</code> (0,931), <code>fix</code> (0,723), <code>directiva</code> (0,633)</td></tr>
+            <tr><td><code>directiva</code></td><td>subir la directiva proxy_read_timeout en Nginx</td><td><code>directiva</code>, <code>fix</code>, <code>causa</code></td></tr>
+            <tr><td><code>gateway</code></td><td>el gateway corta cuando el backend tarda en responder</td><td><code>upstream</code>, <code>causa</code>, <code>fix</code></td></tr>
+          </tbody>
+        </table>
+        <p>La unión queda: <code>faq</code>, <code>fix</code>, <code>directiva</code>, <code>causa</code>, <code>upstream</code>.</p>
+        <p>Se recorre así. <code>original</code> trae los tres primeros, que son el mismo resultado de <code>01</code>. <code>directiva</code> vuelve a traer <code>directiva</code> y <code>fix</code>, que ya estaban, y agrega <code>causa</code>. <code>gateway</code> agrega <code>upstream</code>, porque esa formulación habla de la espera del backend y el pasaje también; <code>causa</code> y <code>fix</code> ya estaban. Una sola búsqueda se habría quedado en <code>faq</code>, <code>fix</code> y <code>directiva</code>. <code>causa</code> y <code>upstream</code> son los pasajes que las otras maneras de preguntar alcanzan. Ese es el contexto que vería el modelo.</p>
+        <div class="call ex">
+          <strong class="lbl">El coseno entre paréntesis</strong>
+          <p>El script imprime, al lado de cada id nuevo, el coseno de la formulación que lo trajo por primera vez. <code>faq</code> se anota con el 0,931 de <code>original</code>. Si <code>causa</code> también aparece en <code>gateway</code>, no se le cambia el número: ya entró con <code>directiva</code>, y la unión no se reordena por el coseno más alto de las tres. El orden de la línea “Unión” es el orden de llegada. Los decimales de <code>directiva</code> y de <code>gateway</code> los imprime el script; el material de referencia no los fija en la tabla, y no hacen falta para leer quién entra.</p>
+        </div>
+      </section>
+
+      <section class="block" id="hyde">
+        <p class="kicker">03_hyde.py</p>
+        <h2>HyDE: embeber un párrafo, no la pregunta</h2>
+        <p>HyDE son las siglas de Hypothetical Document Embeddings. En vez de vectorizar la pregunta, se vectoriza una respuesta hipotética. El bi-encoder recibe un texto con la forma del documento, y devuelve documentos parecidos a esa respuesta.</p>
+        <p>Son tres pasos, y el orden es el método:</p>
+        <ol>
+          <li>Se escribe un párrafo técnico que responde la pregunta. En el script está fijo. En producción lo escribe un LLM, y esa llamada es la que la sección de latencia reserva.</li>
+          <li>Se embebe ese párrafo. La pregunta original no entra al bi-encoder en esta búsqueda.</li>
+          <li>La búsqueda devuelve los documentos cercanos a esa respuesta. Los vectores del corpus siguen siendo los de siempre.</li>
+        </ol>
+        <p>La pregunta de comparación es la misma de <code>01</code>: <em>¿Cómo arreglo el timeout 504 en mi proxy?</em> El párrafo, escrito en el archivo, es este:</p>
+<pre>El timeout 504 del proxy se corrige en Nginx aumentando proxy_read_timeout para que el proxy espere la respuesta del backend.</pre>
+        <p>Afirma. Nombra Nginx y <code>proxy_read_timeout</code>. No copia el manual: no dice “300 segundos” ni “reinicie el servicio”. Aun así tiene la forma de un procedimiento. El corpus de <code>03</code> es <code>faq</code>, <code>fix</code>, <code>causa</code>, <code>directiva</code>, <code>upstream</code>, <code>k8s</code> y <code>red</code>.</p>
+        <div class="split">
+          <article class="col amber">
+            <span class="tag">Vector de la pregunta</span>
+            <p>Coseno contra el procedimiento, <code>fix</code>: 0,723. Cabeza del ranking: <code>faq</code> 0,931, <code>fix</code> 0,723, <code>directiva</code> 0,633, <code>causa</code> 0,508. Es el fenómeno de <code>01</code>. El primero es otra pregunta.</p>
+          </article>
+          <article class="col green">
+            <span class="tag">Vector del HyDE</span>
+            <p>Coseno contra el procedimiento: 0,876. Cabeza del ranking: <code>fix</code> 0,876, <code>directiva</code> 0,860, <code>faq</code> 0,796, <code>causa</code> 0,690. <code>fix</code> pasa al puesto 1. <code>faq</code> baja al 3.</p>
+          </article>
+        </div>
+        <div class="call ok">
+          <strong class="lbl">Qué se movió</strong>
+          <p>El mismo documento, <code>fix</code>, pasa de 0,723 a 0,876 porque cambió el vector de búsqueda, no el documento. <code>directiva</code> sube a 0,860: también habla de Nginx y de <code>proxy_read_timeout</code>, y queda cerca del párrafo. 0,876 y 0,860 están próximos; el orden de la corrida de referencia pone <code>fix</code> primero. El tercer decimal puede moverse con el modelo. <code>faq</code> no desaparece: sigue siendo un texto del mismo tema, y queda tercera, en 0,796, por debajo de los dos pasajes que afirman. <code>upstream</code>, <code>k8s</code> y <code>red</code> siguen más abajo en las dos listas.</p>
+        </div>
+        <div class="call warn">
+          <strong class="lbl">El párrafo manda, incluso cuando inventa</strong>
+          <p>La clase lo dice así: aunque el párrafo invente un detalle, comparte forma y términos con el manual, y el procedimiento sube. Un detalle equivocado dentro del remedio correcto sigue viviendo cerca del manual. La búsqueda confía en el texto que se embebió. Si el LLM escribiera que el 504 se resuelve ampliando el disco, el vecindario sería el de ese remedio, no el de <code>proxy_read_timeout</code>. HyDE no comprueba el párrafo contra la base. Lo usa como consulta. Por eso el prompt importa, y por eso el script deja el párrafo fijo: el ranking que se estudia es el de esta frase, no el de una redacción distinta en cada corrida.</p>
+        </div>
+        <p>Reescritura y HyDE se parecen en una cosa y se separan en otra. Las dos cambian la cadena que entra al bi-encoder y dejan el índice quieto. La reescritura sigue siendo una pregunta, ahora autónoma: “¿cuál es el costo…?”. HyDE deja de ser una pregunta. Es un párrafo que ya tiene la forma de la respuesta. Por eso cierra el hueco de <code>01</code>, donde el problema era justamente que la consulta interrogaba y el manual afirmaba.</p>
+      </section>
+
+      <section class="block" id="embudo">
+        <p class="kicker">04_two_stage.py</p>
+        <h2>Embudo de dos etapas</h2>
+        <p>Reescribir y HyDE mejoran el vector de búsqueda. El embudo ataca el mismo hueco desde el otro lado: la pregunta se embebe tal cual, el bi-encoder propone un puñado, y una segunda red lee la pregunta junto con cada candidato.</p>
+        <div class="split">
+          <article class="col violet">
+            <span class="tag">Bi-encoder · etapa 1</span>
+            <p>Cada texto se vuelve un vector por su cuenta, y ese vector se guarda. La búsqueda es un coseno contra el índice, el de la clase 2, exacto o aproximado. Escala a muchos documentos. Los tokens de la pregunta y los del documento no se ven. Entra mucha cobertura, con una precisión moderada: el vecino puede ser otra pregunta.</p>
+          </article>
+          <article class="col green">
+            <span class="tag">Cross-encoder · etapa 2</span>
+            <p>El par entra junto a la red, como una sola secuencia: <span class="formula">[CLS] pregunta [SEP] documento</span>. La atención puede ir de un token de la pregunta a un token del pasaje. No hay un vector del documento para guardar, porque la representación depende de con qué pregunta se lo juntó. Cada candidato es un pase nuevo.</p>
+          </article>
+        </div>
+        <p><code>[CLS]</code> y <code>[SEP]</code> son las marcas con las que este tipo de red separa los dos textos. El script no las escribe a mano: arma la lista de pares <code>[consulta, texto]</code> y <code>cross.predict</code> construye la secuencia. El modelo es <code>cross-encoder/ms-marco-MiniLM-L-6-v2</code>, el de MS MARCO del temario. MS MARCO es la colección de pares pregunta–pasaje con la que ese modelo aprendió a puntuar. En esta clase puntúa los pares en español del script. Lo que se lee es el orden que imprime, no una probabilidad.</p>
+        <h3>Otro corpus, otros id</h3>
+        <p>La consulta vuelve a ser <em>¿Cómo arreglo el timeout 504 en mi proxy?</em> Los textos se parecen a los de <code>01</code> y no son los mismos registros. Conviene leerlos con su id de esta prueba:</p>
+        <table>
+          <thead>
+            <tr><th>Id</th><th>Texto</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>pregunta</code></td><td>¿Qué hago si el proxy devuelve un timeout 504?</td></tr>
+            <tr><td><code>sintoma</code></td><td>El timeout 504 del proxy se ve en el gateway cuando la página tarda y el usuario recibe un error.</td></tr>
+            <tr><td><code>arreglo</code></td><td>Arreglo del timeout 504 en el proxy: en Nginx, suba proxy_read_timeout a 300 segundos y reinicie.</td></tr>
+            <tr><td><code>falso</code></td><td>Un timeout 504 en el proxy se resuelve ampliando el disco del nodo y limpiando los logs viejos.</td></tr>
+            <tr><td><code>definicion</code></td><td>proxy_read_timeout es una directiva de Nginx. Indica los segundos de espera de lectura del proxy.</td></tr>
+            <tr><td><code>k8s</code></td><td>Para configurar el clúster de Kubernetes, utilice kubeadm init y una red de pods.</td></tr>
+            <tr><td><code>red</code></td><td>La configuración de red requiere ajustar las interfaces en /etc/network/interfaces.</td></tr>
+          </tbody>
+        </table>
+        <h3>Etapa 1: top 5</h3>
+        <p>El bi-encoder recorre los siete y se queda con cinco. <code>k8s</code> y <code>red</code> no entran: el filtro grueso ya hizo su trabajo. Adentro, el orden de referencia es:</p>
+        <table>
+          <thead>
+            <tr><th>Puesto</th><th>Id</th><th>Por qué está</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td><code>pregunta</code></td><td>Otra pregunta por el mismo timeout. Otra vez gana la forma.</td></tr>
+            <tr><td>2</td><td><code>sintoma</code></td><td>Cómo se ve el 504 en el gateway.</td></tr>
+            <tr><td>3</td><td><code>arreglo</code></td><td>Subir <code>proxy_read_timeout</code> a 300 y reiniciar. El pasaje que responde va tercero.</td></tr>
+            <tr><td>4</td><td><code>falso</code></td><td>El mismo error, con un remedio que no corresponde: ampliar el disco y borrar logs.</td></tr>
+            <tr><td>5</td><td><code>definicion</code></td><td>Qué mide la directiva, sin decir cómo arreglarla.</td></tr>
+          </tbody>
+        </table>
+        <p><code>falso</code> entra porque habla del timeout 504 y tiene forma de solución (“se resuelve…”). El coseno no distingue un remedio cierto de uno inventado. Los dos se parecen a “un texto sobre el 504 del proxy”. El material de referencia no fija los cosenos de esta etapa. Fija el orden. El script los imprime; el tercer decimal no es lo que hay que memorizar.</p>
+        <h3>Etapa 2: el par, y un logit</h3>
+        <p>La segunda etapa solo ve esos cinco. Arma cinco pares y los puntúa. El orden de referencia:</p>
+        <table>
+          <thead>
+            <tr><th>Puesto ahora</th><th>Id</th><th>Venía del puesto</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td><code>arreglo</code></td><td>3</td></tr>
+            <tr><td>2</td><td><code>sintoma</code></td><td>2</td></tr>
+            <tr><td>3</td><td><code>falso</code></td><td>4</td></tr>
+            <tr><td>4</td><td><code>pregunta</code></td><td>1</td></tr>
+            <tr><td>5</td><td><code>definicion</code></td><td>5</td></tr>
+          </tbody>
+        </table>
+        <div class="call ok">
+          <strong class="lbl">arreglo sube, pregunta baja</strong>
+          <p><code>arreglo</code> pasa al primero porque ese pasaje responde “cómo lo arreglo”: nombra el cambio y el reinicio, y la atención puede cruzar “arreglo” de la pregunta con “suba proxy_read_timeout” del documento. <code>pregunta</code> baja al cuarto. Se parece, y no contesta: es otra persona haciendo la misma pregunta. Ese movimiento, del puesto 3 al 1 y del puesto 1 al 4, es el resultado de la etapa.</p>
+        </div>
+        <div class="call ex">
+          <strong class="lbl">El número de esta etapa no es un coseno</strong>
+          <p>El script imprime un logit. Puede ser negativo. Un logit negativo puede ser el mejor de la lista: se ordena de mayor a menor, y el mayor puede estar debajo de cero si todos lo están. No se descarta por el signo. No se suma con el coseno de la etapa 1, porque no viven en la misma escala: el coseno de estos modelos va de 0 a 1, y el logit no tiene ese techo ni ese piso. Tampoco es una probabilidad. Para leerlo como probabilidad habría que pasar cada logit por una sigmoide, y el script no lo hace. La columna que importa es el puesto.</p>
+        </div>
+        <div class="call warn">
+          <strong class="lbl">falso puede seguir arriba</strong>
+          <p>En la referencia, <code>falso</code> queda tercero. Nombró el error correcto y le puso un arreglo equivocado. El cross-encoder mejora el orden: el remedio real le gana a la otra pregunta. No certifica que el segundo o el tercer puesto sean verdad. El modelo de la clase 1 va a ver ese pasaje si entra en el contexto, y puede repetirlo. Reordenar no reemplaza saber si el remedio es el del manual.</p>
+        </div>
+        <p>Lo que la etapa 2 no puede hacer es mirar <code>k8s</code> y <code>red</code>. Quedaron fuera del top 5. Un cross-encoder muy fino, aplicado solo a los candidatos que propuso el bi-encoder, no recupera un documento que la etapa 1 ya descartó. El puñado tiene que ser bastante grande para no perder el pasaje bueno, y bastante chico para que el tiempo cierre. Ese equilibrio es la sección siguiente.</p>
+      </section>
+
+      <section class="block" id="latencia">
+        <p class="kicker">05_latencia.py</p>
+        <h2>El costo de la precisión</h2>
+        <p>HyDE suma una llamada al LLM. La instrucción del prompt es estable y se puede cachear: lo que cambia en cada consulta es la pregunta. El cross-encoder suma un pase por candidato. Pasarle el índice entero rompe el tiempo de respuesta, porque no existe un vector precalculado: cada par pregunta–documento es una pasada de la red.</p>
+        <p><code>05</code> no mide la calidad del ranking. Arma un pool con el bi-encoder y cronometra el cross-encoder. El corpus son 200 líneas, generadas con ocho plantillas y un número que cambia:</p>
+<pre>Nginx espera la respuesta del backend {n} segundos antes de devolver timeout.</pre>
+        <p>Hay plantillas parecidas para el balanceador, Kubernetes, la licencia, el reintento del proxy, el runbook, la directiva del gateway y el incidente del clúster. Cada línea es corta. El bi-encoder las ordena contra la pregunta del timeout y se queda con las primeras 150, que es el K más grande que se va a medir. Esas 150 no son el manual de <code>01</code>.</p>
+        <h3>Qué entra en el reloj</h3>
+        <p>El tiempo que imprime la tabla es solo el de <code>predict</code>, después de calentar. El calentado es una pasada sobre las 150, y no figura en la tabla: la primera llamada carga trabajo de más y haría ver el K grande más caro de lo que es en régimen. Antes y después de la medición el script espera a que CUDA o MPS terminen, si esa máquina tiene GPU o el acelerador de Apple. Sin esa espera, la GPU devuelve el control cuando encoló el trabajo, no cuando lo acabó, y el tiempo sale corto. En una máquina solo con CPU esa espera no hace nada, y el reloj igual toma el <code>predict</code>.</p>
+        <p><code>torch</code> entra como dependencia de <code>sentence-transformers</code>. <code>05</code> lo usa para esa sincronización. <code>pandas</code> imprime la tabla. <code>numpy</code> ordena el pool.</p>
+        <h3>El presupuesto</h3>
+        <div class="call ex">
+          <strong class="lbl">2.500 − 800 = 1.700</strong>
+          <p>El SLA del asistente es 2.500 ms. HyDE reservaría unos 800 ms de LLM. Este script no llama a ese modelo: los 800 son una reserva, no una medición. Quedan 1.700 ms para el reordenado. Una fila dice <code>entra: sí</code> cuando <code>rerank_ms</code> cabe en esos 1.700. Si dice <code>no</code>, ese K se pasa del SLA en cuanto también se paga el párrafo hipotético.</p>
+          <p>La cuenta no incluye el tiempo de embeber la consulta ni el de buscar en el índice. Es el margen del cross-encoder, al lado de una reserva de HyDE. 26 ms no es “el asistente tardó 26 ms”.</p>
+        </div>
+        <p>La corrida de referencia del material, con estos pasajes de una línea, dio 26 ms, 70 ms y 137 ms para K = 10, 50 y 150. Las tres entran en 1.700. La curva de la página de la clase dibuja esos tres puntos; el control deslizable interpola entre ellos para mostrar la forma. Los valores medidos son los tres. La tabla que imprime la máquina local es la que vale para esa máquina: el orden de magnitud se mantiene y el milisegundo cambia con el dispositivo.</p>
+        <div class="call ok">
+          <strong class="lbl">Por qué la etapa 1 existe</strong>
+          <p>Con 150 líneas cortas todavía hay margen: 137 ms está lejos de 1.700. El costo crece con K. El corte de 50 a 100 candidatos del temario mira pasajes más largos, y cada par cuesta más que estas líneas de una frase. Pasarle el índice entero al cross-encoder es lo que rompe los 2,5 s. La etapa 1 existe para que K se quede en un puñado. Un HNSW más fiel no reemplaza ese embudo: acelera el coseno de la etapa 1, y el coseno sigue poniendo otra pregunta por encima del procedimiento.</p>
+        </div>
+
+        <h3>Cómo correr las cinco pruebas</h3>
+        <p>Python 3.10 o más nuevo. Desde <code>clase4/pruebas</code>:</p>
+<pre>python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+python 01_asimetria.py
+python 02_reescritura.py
+python 03_hyde.py
+python 04_two_stage.py
+python 05_latencia.py</pre>
+        <p>En Windows el entorno se activa con <code>.venv\Scripts\activate</code>. La primera corrida necesita internet. <code>01</code>, <code>02</code> y <code>03</code> bajan el bi-encoder. <code>04</code> y <code>05</code> bajan además el cross-encoder. Después quedan en la caché de Hugging Face. <code>05</code> es la corrida larga: embebe las 200 líneas y pasa el cross-encoder sobre las 150, dos veces, el calentado y la medición.</p>
+        <p>Al leer la salida: en <code>01</code>, <code>02</code> y <code>03</code>, y en la etapa 1 de <code>04</code>, el número es un coseno entre 0 y 1, más alto más cerca. En la etapa 2 de <code>04</code> el número es un logit. En <code>05</code>, <code>rerank_ms</code> es el <code>predict</code> ya calentado, con el dispositivo sincronizado, y <code>entra</code> compara ese tiempo con 1.700 ms.</p>
+      </section>
+
+      <section class="block" id="cierre">
+        <p class="kicker">Sin mirar la página</p>
+        <h2>Autoevaluación</h2>
+        <p>Diez preguntas. Elegí una opción y seguí hasta el final: ahí aparece el resultado y, si hace falta, las secciones que conviene volver a leer. Ocho aciertos o más: la clase quedó. Entre cinco y siete: repasá las que fallaste. Menos de cinco: releé esas secciones antes de reintentar.</p>
+        <div id="quiz"></div>
+        <p class="muted">Material de la clase: la página <a href="../clase4/Re-ranking%20y%20transformaci%C3%B3n.html">Re-ranking y transformación</a> y el <a href="../clase4/README.md">README</a> con los comandos. El coseno está en la <a href="clase2.html">clase 2</a>. La lista híbrida, cuando el problema es un código y no la forma de la pregunta, está en la <a href="clase3.html">clase 3</a>.</p>
+      </section>
+    </main>
+  </div>
+</div>
+<script>
+(() => {
+  const links = [...document.querySelectorAll('.toc a')];
+  const sections = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  if (!('IntersectionObserver' in window)) return;
+  const visible = new Set();
+  const obs = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) visible.add(entry.target);
+      else visible.delete(entry.target);
+    });
+    const current = sections.find(s => visible.has(s));
+    links.forEach(a => {
+      const on = current && a.getAttribute('href') === '#' + current.id;
+      if (on) a.setAttribute('aria-current', 'true');
+      else a.removeAttribute('aria-current');
+    });
+  }, { rootMargin: '-10% 0px -70% 0px', threshold: 0 });
+  sections.forEach(s => obs.observe(s));
+})();
+
+(() => {
+  const preguntas = [
+    {
+      texto: 'La consulta es «¿Cómo arreglo el timeout 504 en mi proxy?». faq queda en 0,931 y fix, el procedimiento, en 0,723. ¿Qué se lee de ese hueco?',
+      opciones: [
+        'Que el procedimiento está mal redactado y hay que reindexar los siete documentos.',
+        'Que el bi-encoder codifica cada texto por su lado. Dos preguntas cortas que nombran proxy y timeout quedan más cerca que la pregunta y el párrafo que afirma el arreglo. Un coseno alto, acá, es parecido de forma.',
+        'Que BM25 partió 504 en otro token y por eso fix perdió el punto.',
+        'Que el cross-encoder ya reordenó y el logit de faq salió más alto que el de fix.'
+      ],
+      correcta: 1,
+      seccion: 'asimetria',
+      nombre: 'La pregunta y el manual'
+    },
+    {
+      texto: 'El usuario pidió la licencia Enterprise, el asistente nombró el soporte 24/7, y después pregunta «¿Y cuánto cuesta?». Se busca esa frase, sola. ¿Qué hace el ranking?',
+      opciones: [
+        'curso encabeza el top 3, en 0,639: también está escrito como un «¿Cuánto cuesta?». enterprise queda segunda. hora puede colarse, porque la única señal es un precio. La frase sola no dice de qué costo habla.',
+        'enterprise queda primera, porque el índice leyó los dos turnos anteriores.',
+        'hora queda primera y sola: 5 dólares es el único precio del corpus.',
+        'Las tres quedan en 0, porque «cuánto» no sobrevive al tokenizador.'
+      ],
+      correcta: 0,
+      seccion: 'reescritura',
+      nombre: 'Reescritura y multi-query'
+    },
+    {
+      texto: 'La misma duda se reescribe como «¿Cuál es el costo de la licencia Enterprise de la base de datos?». ¿Qué cambia en la búsqueda?',
+      opciones: [
+        'Sigue ganando curso, porque las dos frases hablan de un costo.',
+        'Hay que reindexar: cambió la consulta y los vectores guardados quedaron viejos.',
+        'enterprise pasa al primer puesto, con coseno 0,861. La frase ya nombra el producto y el costo, y el embedding recibe el antecedente que el pronombre se había llevado.',
+        'El cross-encoder descarta hora porque su logit es negativo.'
+      ],
+      correcta: 2,
+      seccion: 'reescritura',
+      nombre: 'Reescritura y multi-query'
+    },
+    {
+      texto: 'Multi-query de la duda de Nginx: original, directiva y gateway, cada una con su top 3. ¿Cómo queda la unión?',
+      opciones: [
+        'Se suman los tres cosenos de cada id y gana el que más suma. Es el mismo RRF de la clase 3, con k = 60.',
+        'faq, fix, directiva, causa, upstream. Se conserva el orden en que aparecen y se descartan los repetidos. upstream entra solo con gateway. El coseno entre paréntesis es el de la formulación que trajo ese id por primera vez.',
+        'Solo los documentos que están en las tres listas.',
+        'k8s y red, que son los procedimientos más cortos del corpus.'
+      ],
+      correcta: 1,
+      seccion: 'reescritura',
+      nombre: 'Reescritura y multi-query'
+    },
+    {
+      texto: 'En HyDE, ¿qué vector entra a la búsqueda?',
+      opciones: [
+        'El del párrafo hipotético. La pregunta original no entra al bi-encoder. La búsqueda devuelve documentos parecidos a esa respuesta. Aunque el párrafo invente un detalle, manda el texto que se embebió.',
+        'El promedio del vector de la pregunta y el del párrafo.',
+        'El de la pregunta. El párrafo solo se le muestra al modelo al final, junto con los fragmentos.',
+        'El logit del cross-encoder, calculado sobre el párrafo y guardado en el índice.'
+      ],
+      correcta: 0,
+      seccion: 'hyde',
+      nombre: 'HyDE'
+    },
+    {
+      texto: 'Con el párrafo HyDE de la clase, ¿qué pasa con fix y con faq?',
+      opciones: [
+        'faq sigue primera, en 0,931. HyDE no cambia el orden de 01.',
+        'fix y faq empatan en 0,723, porque el párrafo no copia los 300 segundos.',
+        'directiva desaparece: el párrafo no trae la definición de la directiva.',
+        'El coseno contra el procedimiento sube a 0,876 y fix pasa al puesto 1. faq baja al 3, en 0,796. La cabeza queda fix, directiva (0,860), faq, causa.'
+      ],
+      correcta: 3,
+      seccion: 'hyde',
+      nombre: 'HyDE'
+    },
+    {
+      texto: 'Etapa 1 de 04: el bi-encoder se queda con 5 candidatos de la pregunta del timeout. ¿Qué orden se espera, y qué hace falso?',
+      opciones: [
+        'arreglo, pregunta, definicion, k8s, red. falso no entra, porque el remedio es inventado.',
+        'pregunta, arreglo, falso, sintoma, definicion. k8s entra por ser otro procedimiento.',
+        'pregunta, sintoma, arreglo, falso, definicion. k8s y red quedan afuera. falso entra porque habla del timeout 504: el coseno no separa un remedio cierto de uno inventado. El arreglo real va tercero.',
+        'Los siete documentos, ordenados por el logit del cross-encoder.'
+      ],
+      correcta: 2,
+      seccion: 'embudo',
+      nombre: 'Embudo de dos etapas'
+    },
+    {
+      texto: '¿Qué hace la etapa 2 con esos cinco, y qué número imprime?',
+      opciones: [
+        'Suma el coseno de la etapa 1 con BM25, y por esa suma arreglo sube al puesto 1.',
+        'Arma el par pregunta–documento y lo puntúa el cross-encoder de MS MARCO. La atención cruza los tokens. arreglo pasa del 3 al 1 y pregunta baja al 4. El número es un logit: puede ser negativo, se lee el orden, y no se suma con el coseno. falso puede seguir arriba.',
+        'Reindexa los cinco con un HNSW más fiel y el puesto 1 pasa a ser el vecino exacto.',
+        'Descarta todo logit negativo. Si arreglo sale negativo, se cae de la lista.'
+      ],
+      correcta: 1,
+      seccion: 'embudo',
+      nombre: 'Embudo de dos etapas'
+    },
+    {
+      texto: 'El SLA del asistente es 2.500 ms y HyDE reservaría 800 ms, que este script no llama. ¿Cuándo una fila dice entra: sí?',
+      opciones: [
+        'Cuando rerank_ms cabe en los 1.700 ms que quedan. La referencia, con pasajes de una línea, dio 26, 70 y 137 ms para K = 10, 50 y 150, y las tres entran. El reloj es solo predict, después de calentar y de esperar a CUDA o MPS. La tabla de tu máquina es la que vale para esa máquina.',
+        'Cuando el coseno del primer candidato supera 0,8.',
+        'Cuando K es 150: más candidatos siempre entran en el SLA, porque el modelo ya está caliente.',
+        'El script mide los 800 ms del LLM. entra: sí significa que esa llamada duró menos de 800.'
+      ],
+      correcta: 0,
+      seccion: 'latencia',
+      nombre: 'Latencia y SLA'
+    },
+    {
+      texto: '¿Por qué el cross-encoder no recorre el índice entero?',
+      opciones: [
+        'Porque un logit negativo no se puede guardar como payload en Qdrant.',
+        'Porque con m y ef_construct más altos la pregunta ya queda al lado del procedimiento, y la segunda etapa sobra.',
+        'Porque BM25 ya ordenó el corpus y el cross-encoder solo desempata el puesto 1.',
+        'Cada candidato es un pase del par pregunta–documento: no hay un vector del documento independiente de la pregunta, y el costo crece con K. La etapa 1 deja K en un puñado. Con pasajes largos el temario corta entre 50 y 100. Un índice más fiel sigue devolviendo el vecino que el bi-encoder calculó por su lado.'
+      ],
+      correcta: 3,
+      seccion: 'latencia',
+      nombre: 'Latencia y SLA'
+    }
+  ];
+
+  const raiz = document.getElementById('quiz');
+  let paso = 0;
+  const respuestas = preguntas.map(() => null);
+
+  function boton(texto, clase) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn' + (clase ? ' ' + clase : '');
+    b.textContent = texto;
+    return b;
+  }
+
+  function pintarPregunta() {
+    raiz.textContent = '';
+    const p = preguntas[paso];
+    const prog = document.createElement('div');
+    prog.className = 'quiz-progress';
+    const etiqueta = document.createElement('p');
+    etiqueta.textContent = 'Pregunta ' + (paso + 1) + ' de ' + preguntas.length;
+    const barra = document.createElement('div');
+    barra.className = 'quiz-bar';
+    const lleno = document.createElement('i');
+    lleno.style.width = ((paso + 1) / preguntas.length * 100) + '%';
+    barra.append(lleno);
+    prog.append(etiqueta, barra);
+
+    const pregunta = document.createElement('p');
+    pregunta.className = 'quiz-q';
+    pregunta.id = 'quiz-q';
+    pregunta.textContent = p.texto;
+
+    const field = document.createElement('fieldset');
+    field.className = 'quiz-opts';
+    const legend = document.createElement('legend');
+    legend.textContent = p.texto;
+    field.append(legend);
+    p.opciones.forEach((texto, i) => {
+      const label = document.createElement('label');
+      label.className = 'quiz-opt';
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'opcion';
+      input.value = String(i);
+      if (respuestas[paso] === i) input.checked = true;
+      input.addEventListener('change', () => {
+        respuestas[paso] = i;
+        siguiente.disabled = false;
+      });
+      const span = document.createElement('span');
+      span.textContent = texto;
+      label.append(input, span);
+      field.append(label);
+    });
+
+    const nav = document.createElement('div');
+    nav.className = 'quiz-nav';
+    const siguiente = boton(paso === preguntas.length - 1 ? 'Ver resultado' : 'Siguiente');
+    siguiente.disabled = respuestas[paso] === null;
+    siguiente.addEventListener('click', () => {
+      if (respuestas[paso] === null) return;
+      if (paso === preguntas.length - 1) pintarResultado();
+      else { paso += 1; pintarPregunta(); }
+    });
+    nav.append(siguiente);
+    if (paso > 0) {
+      const atras = boton('Anterior', 'ghost');
+      atras.addEventListener('click', () => { paso -= 1; pintarPregunta(); });
+      nav.prepend(atras);
+    }
+    raiz.append(prog, pregunta, field, nav);
+  }
+
+  function veredicto(aciertos) {
+    const n = preguntas.length;
+    if (aciertos >= 8) {
+      return {
+        clase: 'ok',
+        titulo: aciertos + ' de ' + n + '. La clase quedó.',
+        detalle: aciertos === n
+          ? 'Podés seguir. El resultado no marca ninguna sección para repasar.'
+          : 'Podés seguir. Si querés dejarla redonda, las de abajo son las que fallaste.'
+      };
+    }
+    if (aciertos >= 5) {
+      return {
+        clase: 'warn',
+        titulo: aciertos + ' de ' + n + '. Conviene repasar antes de seguir.',
+        detalle: 'La clase todavía no quedó. Volvé a leer las secciones de abajo y después reintentá.'
+      };
+    }
+    return {
+      clase: 'warn',
+      titulo: aciertos + ' de ' + n + '. Conviene releer la clase.',
+      detalle: 'Empezá por las secciones de abajo. Cuando las vuelvas a leer, reintentá la autoevaluación.'
+    };
+  }
+
+  function pintarResultado() {
+    raiz.textContent = '';
+    const fallos = preguntas
+      .map((p, i) => ({ p, elegida: respuestas[i] }))
+      .filter(item => item.elegida !== item.p.correcta);
+    const aciertos = preguntas.length - fallos.length;
+    const v = veredicto(aciertos);
+    const caja = document.createElement('div');
+    caja.className = 'call quiz-result ' + v.clase;
+    caja.setAttribute('role', 'status');
+    const titulo = document.createElement('strong');
+    titulo.className = 'lbl';
+    titulo.textContent = v.clase === 'ok' ? 'Podés seguir' : 'Repasá';
+    const h = document.createElement('p');
+    const fuerte = document.createElement('b');
+    fuerte.textContent = v.titulo;
+    h.append(fuerte);
+    const detalle = document.createElement('p');
+    detalle.textContent = v.detalle;
+    caja.append(titulo, h, detalle);
+    const nav = document.createElement('div');
+    nav.className = 'quiz-nav';
+    const otra = boton('Volver a intentar', 'ghost');
+    otra.addEventListener('click', () => {
+      paso = 0;
+      respuestas.fill(null);
+      pintarPregunta();
+    });
+    nav.append(otra);
+    raiz.append(caja);
+    if (fallos.length) {
+      const lista = document.createElement('ul');
+      lista.className = 'quiz-miss';
+      fallos.forEach(item => {
+        const li = document.createElement('li');
+        const enlace = document.createElement('a');
+        enlace.href = '#' + item.p.seccion;
+        enlace.textContent = item.p.nombre;
+        const porque = document.createElement('p');
+        porque.textContent = 'Elegiste: ' + item.p.opciones[item.elegida] + ' La respuesta de la clase es: ' + item.p.opciones[item.p.correcta];
+        li.append(enlace, porque);
+        lista.append(li);
+      });
+      raiz.append(lista);
+    }
+    raiz.append(nav);
+    caja.scrollIntoView({ block: 'nearest' });
+  }
+
+  pintarPregunta();
+})();
+</script>
+</body>
+</html>

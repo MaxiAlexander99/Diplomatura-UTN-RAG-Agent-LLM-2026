@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clase 1 — RAG paso a paso y segmentación</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="guia.css">
+</head>
+<body>
+<div class="wrap">
+  <p class="crumb"><a href="../index.html">Guía de estudio</a> · Clase 1</p>
+  <header class="page">
+    <p class="kicker">Clase 1</p>
+    <h1>RAG paso a paso y segmentación</h1>
+    <p class="lede">Esta página enseña la clase entera. Primero, cómo un modelo de lenguaje responde usando documentos propios. Después, cuatro maneras de partir el mismo reglamento y qué se rompe en cada una. Se puede leer sin haber abierto la animación ni corrido el código. Esos dos quedan al final, para ver lo mismo en movimiento y para comprobarlo en la máquina.</p>
+  </header>
+
+  <div class="layout">
+    <nav class="toc" aria-label="Contenido de la clase">
+      <p>En esta clase</p>
+      <ol>
+        <li><a href="#como-leer">Cómo leerla</a></li>
+        <li><a href="#problema">El problema</a></li>
+        <li><a href="#que-es">Qué es RAG</a></li>
+        <li><a href="#fases">Las dos fases</a></li>
+        <li><a href="#ingesta">La ingesta</a></li>
+        <li><a href="#consulta">La consulta</a></li>
+        <li><a href="#laboratorio">El laboratorio</a></li>
+        <li><a href="#naive">Corte naive</a></li>
+        <li><a href="#recursivo">Corte recursivo</a></li>
+        <li><a href="#semantico">Corte semántico</a></li>
+        <li><a href="#jerarquico">Corte jerárquico</a></li>
+        <li><a href="#elegir">Cómo elegir</a></li>
+        <li><a href="#preguntas">Preguntas de la clase</a></li>
+        <li><a href="#cierre">Autoevaluación</a></li>
+      </ol>
+    </nav>
+
+    <main>
+      <section class="block" id="como-leer">
+        <p class="kicker">Antes de empezar</p>
+        <h2>Cómo leer esta guía</h2>
+        <p>El orden es el de la clase. Cada sección usa la anterior. Si una palabra aparece por primera vez, se define ahí mismo. Los recuadros violetas son definiciones. Los azules son un ejemplo concreto, casi siempre con el reglamento académico que usa el curso. Los ámbar marcan un fallo que hay que poder señalar con el dedo. Los verdes son el resultado que esa estrategia sí logra.</p>
+        <p>El documento de trabajo es <a href="../clase1/ejemplos/texto_reglamento.md">texto_reglamento.md</a>: asistencia, exámenes, entregas con retraso, biblioteca y uso de IA. Es corto a propósito. Los tamaños de corte de los scripts también son chicos, para que en pocas líneas se vea una palabra partida o un tema pegado a otro. En un manual real esos números suben. El mecanismo es el mismo.</p>
+        <p>La <a href="../clase1/RAG%20paso%20a%20paso.html">animación de la clase</a> recorre el pipeline en doce escenas. El <a href="../clase1/analisis_ejemplos.html">análisis de los ejemplos</a> muestra la salida ya corrida. Esta guía contiene las dos explicaciones, así que se puede estudiar solo con esta página.</p>
+      </section>
+
+      <section class="block" id="problema">
+        <p class="kicker">Por qué existe RAG</p>
+        <h2>El modelo no conoce tus documentos</h2>
+        <div class="call def">
+          <strong class="lbl">LLM</strong>
+          <p>Un modelo de lenguaje grande. Recibió una cantidad enorme de texto durante su entrenamiento y, a partir de eso, genera la continuación más plausible de lo que le piden. Sabe redactar. Sabe de temas que estuvieron en ese entrenamiento. No tiene una puerta abierta a la carpeta de la cátedra, ni al reglamento que se publicó ayer.</p>
+        </div>
+        <p>El entrenamiento termina en una fecha. Todo lo posterior, y todo lo que nunca fue público, queda afuera. El reglamento de un centro es exactamente ese caso: puede haber cambiado este cuatrimestre, y aunque no hubiera cambiado, el modelo no lo leyó. Si una alumna pregunta igual, el modelo produce una frase bien formada. Esa frase puede ser falsa.</p>
+        <div class="call def">
+          <strong class="lbl">Alucinación</strong>
+          <p>Una respuesta que suena convincente y está inventada. El modelo no “sabe que no sabe”: completa el texto con lo que suele seguir a una pregunta parecida. La forma es correcta. El dato, no.</p>
+        </div>
+        <div class="call ex">
+          <strong class="lbl">La misma pregunta, dos respuestas</strong>
+          <p>Alguien pregunta: «¿Hasta cuándo puedo entregar un trabajo con retraso?»</p>
+          <p>Una respuesta inventada, del tipo que un modelo produce cuando no tiene el documento: «Tenés hasta una semana, y si la plataforma falla podés mandar el archivo por correo a la cátedra.» Suena a reglamento. En este centro es falsa.</p>
+          <p>La regla que sí está escrita: los trabajos se aceptan hasta 3 días después de la fecha límite. El plazo se cuenta en días corridos desde las 23:59 del día publicado en el campus. La única vía es la tarea de la plataforma. No se recibe nada por correo ni por mensaje privado. Al cuarto día la entrega vale cero.</p>
+        </div>
+        <p>Reentrenar el modelo cada vez que cambia una cláusula es caro, lento, y mezcla el reglamento con todo lo demás que el modelo ya sabe. RAG toma otro camino: el modelo sigue siendo el mismo. Antes de que responda, el sistema busca en los documentos propios el pasaje que habla del tema y se lo pone delante.</p>
+      </section>
+
+      <section class="block" id="que-es">
+        <p class="kicker">La sigla</p>
+        <h2>Qué es RAG</h2>
+        <p>RAG es <em>Retrieval-Augmented Generation</em>: generación aumentada por recuperación. Son tres operaciones, en ese orden, y cada letra nombra una.</p>
+        <div class="letters">
+          <article class="letter">
+            <b>R</b>
+            <span class="en">Retrieval · Recuperación</span>
+            <p>Buscar, entre los fragmentos de tus documentos, los que más se parecen a la pregunta.</p>
+          </article>
+          <article class="letter">
+            <b>A</b>
+            <span class="en">Augmented · Aumentada</span>
+            <p>Pegar esos fragmentos en el pedido que va a recibir el modelo. El pedido deja de ser solo la pregunta.</p>
+          </article>
+          <article class="letter">
+            <b>G</b>
+            <span class="en">Generation · Generación</span>
+            <p>El modelo redacta la respuesta apoyándose en ese texto, y puede citar de qué fragmento salió.</p>
+          </article>
+        </div>
+        <p>El modelo de lenguaje no memoriza el reglamento. Lo lee en el momento, igual que una persona que tiene el PDF abierto al lado. Si el pasaje recuperado dice «3 días», la respuesta puede decir «3 días» y señalar ese pasaje. Si mañana el reglamento pasa a 5 días, se reemplaza el documento en la base y la próxima pregunta ya ve la cláusula nueva. El modelo no se vuelve a entrenar.</p>
+        <h3>Dos caminos que esta clase deja de lado</h3>
+        <p>El primero es el fine-tuning: seguir entrenando el modelo con el reglamento para que “se lo aprenda”. Sirve para otras cosas, como un estilo de respuesta. Para un dato que cambia y que hay que poder citar, obliga a repetir el entrenamiento con cada versión del documento, y después no se puede señalar el párrafo del que salió la frase.</p>
+        <p>El segundo es meter el archivo entero en el pedido. Un reglamento de una página entra. Un manual de trescientas, o diez manuales, no: el modelo acepta una cantidad limitada de texto por vez (la ventana de contexto) y, dentro de un texto larguísimo, se pierde el párrafo que importaba. Por eso el sistema parte el documento y le alcanza solo los trozos que la búsqueda eligió.</p>
+      </section>
+
+      <section class="block" id="fases">
+        <p class="kicker">Cuándo ocurre cada cosa</p>
+        <h2>Las dos fases</h2>
+        <p>Un sistema RAG trabaja en dos momentos distintos. Confundirlos es el error más común al leer un diagrama: parece que todo pasa cuando alguien pregunta, y la mitad ya ocurrió antes.</p>
+        <div class="split">
+          <article class="col blue">
+            <span class="tag">Fase 1 · Ingesta</span>
+            <p>Se preparan los documentos y se construye la base de conocimiento. Ocurre antes de la primera pregunta, y otra vez cada vez que un documento cambia. Nadie está esperando una respuesta en ese momento, así que puede tardar: leer PDFs, partir texto, calcular vectores, guardarlos.</p>
+          </article>
+          <article class="col good">
+            <span class="tag">Fase 2 · Consulta</span>
+            <p>Ocurre en cada pregunta. La persona escribe, el sistema busca los fragmentos ya guardados, arma el pedido y el modelo responde. Acá sí importa la espera. Por eso la fase 2 no relee el PDF entero: consulta lo que la fase 1 dejó listo.</p>
+          </article>
+        </div>
+        <p>La ingesta recorre cuatro estaciones: fuentes, chunking, embeddings y base de datos vectorial. La consulta recorre otras cuatro: la pregunta hecha vector, la recuperación, el pedido aumentado y la respuesta. El resto de la clase baja a cada estación. La segmentación —el chunking— es la que este curso practica con código, porque de cómo se parte el texto depende qué puede encontrar después la búsqueda.</p>
+      </section>
+
+      <section class="block" id="ingesta">
+        <p class="kicker">Fase 1</p>
+        <h2>La ingesta, estación por estación</h2>
+
+        <h3>1. Fuentes y limpieza</h3>
+        <p>Todo empieza con las fuentes: documentos, PDF, páginas web, filas de una base. El sistema extrae el texto. Después lo limpia. Un menú de navegación, un número de página, un aviso de copyright repetido en cada hoja no aportan nada a una pregunta sobre entregas, y sí ocupan lugar en un fragmento. Si ese ruido queda pegado a una cláusula, el vector de esa cláusula se corre hacia “página 4, todos los derechos reservados”.</p>
+        <p>En el laboratorio la fuente ya está limpia: un markdown con títulos y párrafos. En un PDF escaneado, este paso incluye pasar la imagen a texto. Si esa transcripción se equivoca en “3 días”, todo lo que sigue hereda el error. La búsqueda no corrige un dato que nunca estuvo bien escrito.</p>
+
+        <h3>2. Chunking</h3>
+        <div class="call def">
+          <strong class="lbl">Chunk, o fragmento</strong>
+          <p>Un trozo del documento, con un tamaño que el sistema puede buscar y que el modelo puede leer junto con otros dos o tres. Chunking es el acto de partir el documento en esos trozos.</p>
+        </div>
+        <p>Se parte por dos motivos que tiran para lados distintos. La búsqueda es más precisa si el fragmento habla de una sola cosa: el vector de “3 días de retraso” no debería mezclarse con el horario de la biblioteca. El modelo, al responder, necesita suficiente texto alrededor para no contestar con una frase cortada. Esas dos necesidades pelean, y el tamaño del fragmento es el compromiso.</p>
+        <div class="split">
+          <article class="col bad">
+            <span class="tag">Demasiado grande</span>
+            <p>Una página entera, o la sección Evaluación completa. El vector promedia exámenes de junio, nota mínima, 3 días y el 10 % de descuento. Quien pregunta por la biblioteca no lo recupera, pero quien pregunta por los 3 días recibe también los exámenes. El modelo tiene que adivinar qué frase de esa página era la pertinente.</p>
+          </article>
+          <article class="col bad">
+            <span class="tag">Demasiado chico</span>
+            <p>Una sola frase, o peor, media palabra. «Al cuarto día la entrega vale cero» se busca muy bien y no alcanza para responder: falta desde cuándo se cuenta el plazo y por dónde hay que entregar. El modelo completa el hueco con lo que ya trae de su entrenamiento, que es otra vez el camino a la alucinación.</p>
+          </article>
+        </div>
+        <div class="call def">
+          <strong class="lbl">Solapamiento</strong>
+          <p>Unos cuantos caracteres, o unos cuantos tokens, que se repiten al final de un fragmento y al principio del siguiente. Si el corte cae en medio de una idea, cada lado conserva el empalme. El precio es texto duplicado: el mismo renglón ocupa lugar en dos fragmentos y puede aparecer dos veces en el contexto.</p>
+        </div>
+        <p>Sin solapamiento, lo que el corte parte no se recupera en ninguno de los dos lados. Con poco solapamiento, se cose la frase y siguen existiendo ideas que quedan a caballo. El solapamiento mitiga el corte. No lo elimina.</p>
+        <p>El tamaño se puede medir en caracteres o en tokens. Un carácter es una letra, un espacio, un signo. Un token es la unidad con la que el modelo parte el texto: a veces una palabra, a veces un pedazo de palabra, a veces un signo suelto. «Reglamento» puede ser un token. «23:59» puede ser varios. Por eso cuarenta tokens no son cuarenta caracteres, y un límite pensado para el modelo se expresa en tokens. El script recursivo usa el codificador <code>cl100k_base</code>, el de la familia GPT-4: la misma vara con la que esos modelos cuentan lo que entra en el pedido.</p>
+
+        <h3>3. Embeddings</h3>
+        <div class="call def">
+          <strong class="lbl">Embedding</strong>
+          <p>Una lista de números que representa el significado de un texto. La produce un modelo de embeddings, distinto del LLM que después redacta. En esta clase ese modelo es <code>paraphrase-multilingual-MiniLM-L12-v2</code>: multilingüe, chico, corre en CPU. Devuelve un vector de 384 números. La clase 2 abre esa caja: qué métrica mide la cercanía, qué pasa con un modelo entrenado solo en inglés, y cómo se busca entre millones de vectores.</p>
+        </div>
+        <p>Cada fragmento entra al modelo y sale como un punto. Textos de significado parecido quedan cerca, aunque no compartan las palabras. «Se cortó la conexión» y «se cayó el enlace» pueden quedar vecinos. «Biblioteca abre a las 8» queda en otra zona. El dibujo de la animación muestra ese espacio en dos ejes para que se pueda ver. El vector de verdad tiene cientos de ejes. La cercanía que importa es la de ese espacio grande. El plano es una ilustración.</p>
+        <p>Un número suelto del vector no se lee. Nadie mira la posición 17 y dice “esto es la palabra plazo”. Se lee la posición del punto respecto de otros puntos. Por eso, más adelante, la pregunta tiene que convertirse en un punto del mismo espacio.</p>
+
+        <h3>4. La base de datos vectorial</h3>
+        <p>Cada fragmento se guarda como una ficha con tres cosas:</p>
+        <ul>
+          <li>el vector, para poder comparar;</li>
+          <li>el texto original, para poder devolvérselo al modelo (el vector no se puede “destraducir” a la frase);</li>
+          <li>los metadatos: de qué archivo salió, la página, y, si el corte los conservó, el título de la sección.</li>
+        </ul>
+        <p>La base está armada para una operación: dado un vector, encontrar rápido los más cercanos. En los ejemplos de esta clase esa base es memoria, dentro del proceso de Python. Al cerrar el script, desaparece. En un sistema que atiende preguntas de verdad, la base persiste, y la clase 2 muestra índices que evitan comparar el vector de la pregunta contra todos los guardados.</p>
+        <p>Con la última ficha guardada, la ingesta terminó. La base de conocimiento está lista. Todavía nadie preguntó nada.</p>
+      </section>
+
+      <section class="block" id="consulta">
+        <p class="kicker">Fase 2</p>
+        <h2>La consulta, con el reglamento en la mano</h2>
+        <p>Una alumna escribe: «¿Hasta cuándo puedo entregar un trabajo con retraso?». A partir de acá todo ocurre para esa pregunta, usando lo que la ingesta ya calculó.</p>
+
+        <h3>La pregunta también es un vector</h3>
+        <p>La frase pasa por el mismo modelo de embeddings que los fragmentos. Sale un vector de la misma longitud, en el mismo espacio. Si se usara otro modelo, los números no serían comparables: cada modelo pone el significado en un sistema de coordenadas distinto. Cercanía entre un vector de uno y un vector del otro no significa nada.</p>
+        <p>Por eso la pregunta y los documentos comparten modelo. Es la misma razón por la que un mapa y un punto GPS tienen que usar el mismo sistema de coordenadas para que “a 200 metros” sea una distancia real.</p>
+
+        <h3>Recuperar los k más cercanos</h3>
+        <div class="call def">
+          <strong class="lbl">Similitud coseno</strong>
+          <p>Una forma de medir el ángulo entre dos vectores. Cuando los vectores están normalizados, coincide con su producto punto. Vale 1 si apuntan al mismo lado, 0 si son perpendiculares, y puede bajar de 0 si apuntan a lados opuestos. En esta clase se lee así: cuanto más cerca de 1, más parecido el significado. La clase 2 compara esta medida con el producto punto y con la distancia euclidiana, y muestra cuándo no dicen lo mismo.</p>
+        </div>
+        <div class="call def">
+          <strong class="lbl">Top-k</strong>
+          <p>Quedarse con los k fragmentos de mayor similitud y descartar el resto. k es un cupo. Con k = 3, el modelo ve tres fragmentos aunque la base tenga miles. Subir k le da más contexto y también más ruido: entra el cuarto vecino, que ya se parece menos.</p>
+        </div>
+        <p>La animación de la clase usa k = 3 y estos vecinos, armados para que se vea el mecanismo. No son una medición del script: son el ejemplo didáctico.</p>
+        <table>
+          <thead>
+            <tr><th>Puesto</th><th>Fragmento</th><th>Coseno del ejemplo</th><th>Por qué está ahí</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td>Entregas con retraso. «Los trabajos se aceptan hasta 3 días después de la fecha límite.»</td>
+              <td>0,91</td>
+              <td>Es la cláusula que responde “hasta cuándo”.</td>
+            </tr>
+            <tr>
+              <td>2</td>
+              <td>Penalización. «Cada día de retraso resta un 10 % de la nota del trabajo.»</td>
+              <td>0,84</td>
+              <td>Habla de retraso, así que queda cerca, aunque responde “cuánto descuenta” y no “hasta cuándo”.</td>
+            </tr>
+            <tr>
+              <td>3</td>
+              <td>Exámenes. «Los exámenes finales se celebran en junio; la recuperación, en julio.»</td>
+              <td>0,62</td>
+              <td>Sigue dentro de Evaluación. El parecido ya es más flojo: fechas de mesas, no de entregas.</td>
+            </tr>
+            <tr>
+              <td>—</td>
+              <td>Biblioteca. «La biblioteca abre de lunes a viernes, de 8:00 a 21:00.»</td>
+              <td>lejos</td>
+              <td>No tiene nada que ver con la pregunta. Un buen espacio la deja fuera del top 3.</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>Esa selección es la R de RAG. Fíjate en el segundo puesto: estar cerca no es lo mismo que responder. El 10 % es sobre retraso, y la pregunta pedía un plazo. El modelo, en el paso siguiente, tiene que usar el fragmento que contesta y dejar el otro como vecino. Si el corte mezcló los dos temas en un solo fragmento, el modelo ya no tiene esa separación.</p>
+
+        <h3>El pedido que recibe el modelo</h3>
+        <p>Con lo recuperado se arma el prompt, el texto completo que entra al LLM. Tiene tres partes, y el orden importa porque el modelo lee instrucciones, después evidencia, después la tarea.</p>
+        <ol class="steps">
+          <li><strong>Instrucciones.</strong> Responde solo con el contexto. Si la respuesta no está en los fragmentos, dilo. No completes con lo que recuerdes del entrenamiento. Esta frase es la que convierte una alucinación posible en un “en el reglamento no aparece”.</li>
+          <li><strong>Contexto.</strong> Los fragmentos recuperados, con alguna marca de origen: archivo, sección, página. Esta es la A de RAG. El pedido queda aumentado con información que el modelo no tenía.</li>
+          <li><strong>La pregunta original.</strong> Tal como la escribió la persona. Todo junto se envía al modelo.</li>
+        </ol>
+        <div class="call ex">
+          <strong class="lbl">Cómo se ve, esquemático</strong>
+          <p>Instrucciones: responde únicamente con el contexto. Si el dato no está, di que el reglamento recuperado no lo dice.</p>
+          <p>Contexto: [Entregas con retraso] Los trabajos se aceptan hasta 3 días después de la fecha límite. El plazo se cuenta en días corridos desde las 23:59… [Penalización] Cada día de retraso resta un 10 %…</p>
+          <p>Pregunta: ¿Hasta cuándo puedo entregar un trabajo con retraso?</p>
+        </div>
+
+        <h3>La respuesta fundamentada</h3>
+        <div class="call def">
+          <strong class="lbl">Respuesta fundamentada</strong>
+          <p>Una respuesta apoyada en los fragmentos recuperados, que cita la fuente. Se puede volver al párrafo y comprobarla. Esta es la G de RAG: el modelo genera, y genera a partir de ese contexto.</p>
+        </div>
+        <p>Una respuesta bien fundada a la pregunta diría que el plazo es de 3 días corridos desde las 23:59 del día publicado, y que la única vía es la tarea de la plataforma, y señalaría la sección Entregas con retraso. Quien lee puede abrir el reglamento y verificar la frase. Una respuesta sin cita obliga a confiar en el modelo.</p>
+        <p>Si ningún fragmento habla del tema —alguien pregunta por el estacionamiento y la base solo tiene el reglamento académico— la instrucción manda decir que no está. Inventar un horario de estacionamiento “porque los centros suelen tener uno” es la alucinación que el sistema tenía que evitar. El top-k siempre devuelve k fragmentos, aunque sean malos: por eso hace falta un umbral o una instrucción explícita, y no alcanza con “devolver los 3 más cercanos y que el modelo se arregle”.</p>
+        <p>Si mañana el reglamento cambia de 3 días a 5, se vuelve a ingerir ese documento: se parten los fragmentos nuevos, se calculan sus vectores y se reemplazan los viejos en la base. El modelo de lenguaje queda igual. El modelo de embeddings también, salvo que se decida cambiar de modelo: en ese caso hay que rehacer todos los vectores, porque el espacio deja de ser el mismo.</p>
+      </section>
+
+      <section class="block" id="laboratorio">
+        <p class="kicker">Manos a la obra</p>
+        <h2>El laboratorio de esta clase</h2>
+        <p>Los cuatro scripts viven en <code>clase1/ejemplos/</code> y leen el mismo archivo, <code>texto_reglamento.md</code>. Naive y recursivo solo parten texto. Semántico y jerárquico además calculan embeddings. Todo corre en memoria: no hay servidor ni API key. La primera vez que un script necesita el modelo, lo descarga. Después queda en la caché de Hugging Face, en <code>~/.cache/huggingface</code>.</p>
+        <p>Hace falta Python 3.9 o más nuevo. Desde <code>clase1/ejemplos</code>:</p>
+<pre>python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt</pre>
+        <p>En Windows el entorno se activa con <code>.venv\Scripts\activate</code>.</p>
+        <table>
+          <thead>
+            <tr><th>Paquete</th><th>Para qué está</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>langchain-text-splitters</code></td><td><code>CharacterTextSplitter</code> en el naive. <code>MarkdownHeaderTextSplitter</code> y <code>RecursiveCharacterTextSplitter</code> en el recursivo. Los cortes padre e hijo en el jerárquico.</td></tr>
+            <tr><td><code>tiktoken</code></td><td>El recursivo mide el tamaño con el encoding <code>cl100k_base</code>. La primera vez puede descargarlo.</td></tr>
+            <tr><td><code>langchain-experimental</code></td><td><code>SemanticChunker</code>. El paquete avisa que dejó de mantenerse; el corte de esta clase sale igual.</td></tr>
+            <tr><td><code>langchain-huggingface</code></td><td>Carga el modelo de embeddings en el semántico y en el jerárquico.</td></tr>
+            <tr><td><code>sentence-transformers</code></td><td>El modelo que usan esos embeddings.</td></tr>
+            <tr><td><code>langchain-classic</code></td><td><code>ParentDocumentRetriever</code> y el almacén en memoria del jerárquico.</td></tr>
+            <tr><td><code>langchain-core</code></td><td><code>Document</code> y <code>InMemoryVectorStore</code>.</td></tr>
+          </tbody>
+        </table>
+        <p>Con el entorno activado y el directorio de trabajo en <code>clase1/ejemplos</code>:</p>
+<pre>python 01_naive.py
+python 02_recursivo.py
+python 03_semantico.py
+python 04_jerarquico.py</pre>
+        <p>Lo que sigue describe la salida de esa corrida. Leerla acá alcanza para entender qué hace cada corte. Correr los scripts sirve para ver el mismo texto en la terminal.</p>
+        <table>
+          <thead>
+            <tr><th>Script</th><th>Resultado</th><th>Qué hay que mirar</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>01_naive.py</code></td><td>26 fragmentos de 80 caracteres</td><td>Corta palabras y mezcla secciones. El último fragmento queda en 41 caracteres.</td></tr>
+            <tr><td><code>02_recursivo.py</code></td><td>18 fragmentos de hasta unos 40 tokens</td><td>Respeta palabras, solapa 8 tokens y guarda módulo, sección y subsección.</td></tr>
+            <tr><td><code>03_semantico.py</code></td><td>7 fragmentos, de 97 a 901 caracteres</td><td>Junta oraciones enteras. En este reglamento también pega temas distintos que suenan parecido.</td></tr>
+            <tr><td><code>04_jerarquico.py</code></td><td>Hijo de 86 caracteres, padre de 267</td><td>La búsqueda pega en una frase cortada. Al modelo le vuelve el párrafo de los 3 días.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="block" id="naive">
+        <p class="kicker">01_naive.py</p>
+        <h2>Corte fijo: 26 bloques de 80 caracteres</h2>
+        <p>Es la estrategia de base, la que se muestra para ver el fallo con claridad. No mira párrafos, oraciones ni títulos. Cuenta caracteres y corta, aunque el corte caiga en medio de una palabra.</p>
+<pre>splitter = CharacterTextSplitter(
+    separator="",
+    chunk_size=80,
+    chunk_overlap=0,
+    length_function=len,
+    strip_whitespace=False,
+)</pre>
+        <p><code>separator=""</code> es lo que lo vuelve un corte por caracteres. Con un separador de verdad, por ejemplo un salto de línea, este mismo splitter intentaría cortar ahí. La cadena vacía le dice que cualquier carácter es un lugar válido para partir, y después rearma bloques de <code>chunk_size</code>. <code>length_function=len</code> mide caracteres de Python, no tokens. <code>strip_whitespace=False</code> conserva espacios y saltos, así el corte de 80 es exactamente 80. <code>chunk_overlap=0</code> hace que el carácter 81 empiece el fragmento siguiente: nada se repite.</p>
+        <div class="metrics">
+          <div class="metric"><b>26</b><span>fragmentos, sin solapamiento</span></div>
+          <div class="metric"><b>80</b><span>caracteres en 25 de los 26</span></div>
+          <div class="metric"><b>41</b><span>caracteres en el resto final</span></div>
+        </div>
+        <p>El último fragmento mide 41 porque el reglamento no suma un múltiplo exacto de 80. El resto de los bloques llenan el cupo. En un manual real este corte ingenuo suele rondar los 500 caracteres. Acá es 80 para que, en un texto de una página, la fractura aparezca varias veces.</p>
+        <h3>Palabras partidas al medio</h3>
+        <p>Estos empalmes salieron en la corrida. El resaltado es el punto del corte.</p>
+        <div class="split">
+          <article class="col bad">
+            <span class="tag">Fragmentos 5 y 6</span>
+<pre>…deja la materia en condición de libre y <span class="cut">oblig</span>
+<span class="cut">a</span> a recursarla el cuatrimestre siguiente.</pre>
+          </article>
+          <article class="col bad">
+            <span class="tag">Fragmentos 6 y 7</span>
+<pre>### Exámenes
+
+Los <span class="cut">exám</span>
+<span class="cut">enes</span> finales se celebran en junio…</pre>
+          </article>
+          <article class="col bad">
+            <span class="tag">Fragmentos 10 y 11</span>
+<pre>### Entregas con retraso
+
+Los <span class="cut">tra</span>
+<span class="cut">bajos</span> se aceptan hasta 3 días después…</pre>
+          </article>
+          <article class="col bad">
+            <span class="tag">Fragmentos 17 y 18</span>
+<pre>…después del cierre.
+
+<span class="cut">##</span>
+<span class="cut"> Servicios</span>
+
+### Biblioteca</pre>
+          </article>
+        </div>
+        <p>El mismo patrón se repite en “escri/to”, “aprob/ación”, “me/sa de julio”, “tar/ea de la plataforma”, “cuart/o día”, “21:/00”, “p/réstamo” y “ejemp/lar”. Un embedding de “exám” no apunta a “examen”. El título <code>## Servicios</code> queda inutilizable porque el numeral y la palabra cayeron en fragmentos distintos: uno de los dos lados ni siquiera se lee como un encabezado.</p>
+        <h3>Qué implica para la búsqueda</h3>
+        <p>Un fragmento puede mezclar el final de Asistencia con el encabezado de Exámenes (el 6) o el cierre de los exámenes con el título de Entregas (el 10). Quien pregunte por la nota mínima puede recibir un vector que también habla de inasistencias, o un trozo que ni siquiera contiene la palabra entera. Como el solapamiento es cero, “obliga” no está completa en el fragmento 5 ni en el 6. Ninguno de los dos, por sí solo, contiene la palabra que el reglamento escribió.</p>
+        <div class="call warn">
+          <strong class="lbl">Lo que este corte demuestra</strong>
+          <p>Tamaño fijo, sin idioma y sin estructura. Sirve como piso: cualquier estrategia posterior tiene que mejorar esto. No sirve como manera de indexar un reglamento del que alguien va a recibir una respuesta.</p>
+        </div>
+      </section>
+
+      <section class="block" id="recursivo">
+        <p class="kicker">02_recursivo.py</p>
+        <h2>Títulos en los metadatos y corte por separadores</h2>
+        <p>Este script hace dos pasadas. La primera respeta la estructura del markdown. La segunda parte lo que todavía no entra en el tamaño, probando cortes cada vez más finos.</p>
+        <h3>Primera pasada: los títulos se vuelven metadatos</h3>
+<pre>encabezados = [("#", "Modulo"), ("##", "Seccion"), ("###", "Subseccion")]
+secciones = MarkdownHeaderTextSplitter(headers_to_split_on=encabezados).split_text(TEXTO)</pre>
+        <p>Cada vez que el splitter ve un <code>#</code>, abre un tramo y anota el título bajo la clave <code>Modulo</code>. Con <code>##</code> anota <code>Seccion</code>. Con <code>###</code> anota <code>Subseccion</code>. El texto de “Entregas con retraso” sale de esta pasada acompañado de la cadena completa: el documento es el Reglamento académico, la sección es Evaluación, la subsección es Entregas con retraso. Esa cadena viaja con el fragmento aunque después se lo vuelva a partir. Naive no tiene ese dato: si el título quedó en otro bloque, el texto queda huérfano.</p>
+        <h3>Segunda pasada: separadores, de mayor a menor</h3>
+<pre>splitter = RecursiveCharacterTextSplitter(
+    chunk_size=40,
+    chunk_overlap=8,
+    separators=["\n\n", "\n", " ", ""],
+    length_function=lambda texto: len(encoder.encode(texto)),
+)</pre>
+        <p>El tamaño se mide en tokens de <code>cl100k_base</code>, no en caracteres. Cuarenta tokens son, en este español, bastante más que cuarenta letras: un fragmento de 40 tokens ocupa varias líneas. El solapamiento es de 8 tokens.</p>
+        <p>El splitter prueba los separadores en orden. Primero intenta cortar entre párrafos (<code>\n\n</code>). Si un párrafo solo ya supera los 40 tokens, baja a cortar entre líneas (<code>\n</code>). Si una línea sigue siendo larga, corta entre palabras (el espacio). El último separador es la cadena vacía: caracteres, el mismo lugar donde corta el naive. En esta corrida no hizo falta llegar ahí. Los cortes caen entre palabras.</p>
+        <div class="metrics">
+          <div class="metric"><b>18</b><span>fragmentos</span></div>
+          <div class="metric"><b>40</b><span>tokens como tope, con cl100k_base</span></div>
+          <div class="metric"><b>8</b><span>tokens de solapamiento</span></div>
+        </div>
+        <h3>La sección viaja con el texto</h3>
+        <p>Este es el fragmento 8 de la corrida. La frase queda abierta, y aun así se sabe de qué parte del reglamento es:</p>
+<pre>Fragmento 8 (40 tokens)
+metadatos: {'Modulo': 'Reglamento académico', 'Seccion': 'Evaluación', 'Subseccion': 'Entregas con retraso'}
+Los trabajos se aceptan hasta 3 días después de la fecha límite. El plazo se cuenta en días corridos desde las 23:59 del día de entrega publicado en el</pre>
+        <p>Quien recupere este trozo puede mostrar “Evaluación → Entregas con retraso” junto con la cita. No hay forma de confundirlo con Biblioteca ni con Uso de IA, aunque el vector, por el tema “días”, se acercara a otro párrafo que también habla de días. El metadato es una etiqueta, no una similitud.</p>
+        <h3>El solapamiento cose la frase</h3>
+        <div class="split">
+          <article class="col good">
+            <span class="tag">Fragmento 1, cierre</span>
+<pre>…no por hora de <span class="ok">reloj. Una inasistencia</span></pre>
+          </article>
+          <article class="col good">
+            <span class="tag">Fragmento 2, inicio</span>
+<pre><span class="ok">reloj. Una inasistencia</span> justificada con certificado médico…</pre>
+          </article>
+        </div>
+        <p>Esos tokens repetidos son el solapamiento de 8. Si la búsqueda cae en el segundo fragmento, igual aparece “reloj” y el arranque de la inasistencia justificada. El precio es un poco de texto duplicado y unas colas cortas: el fragmento 4 tiene 11 tokens (“recursarla el cuatrimestre siguiente.”) y el 12 tiene 16. Esas colas son el resto de una sección que ya no daba para otro bloque de 40. Ocupan un lugar en el índice y dicen poco solas. El metadato de sección es lo que las sigue atando al tema.</p>
+        <div class="call ok">
+          <strong class="lbl">El tope no es una pared rígida</strong>
+          <p>El fragmento 3 salió con 41 tokens. El splitter prefiere no cortar una palabra. Cuando el último empalme se pasa por un token, lo deja. En el resto, los fragmentos largos quedan entre 36 y 40 tokens. Un límite de 40 en la configuración se lee como “alrededor de 40”, con la prioridad puesta en el corte limpio.</p>
+        </div>
+        <p>Sigue pudiendo dejar una idea a caballo de dos fragmentos. El solapamiento de 8 tokens mitiga eso. No garantiza que cada fragmento sea una idea cerrada. Para este reglamento, igual, es el corte que mejor lo describe como documento: palabras enteras, un poco de contexto repetido y la jerarquía de títulos guardada.</p>
+      </section>
+
+      <section class="block" id="semantico">
+        <p class="kicker">03_semantico.py</p>
+        <h2>Cortar donde cambia el tema</h2>
+        <p>Los dos cortes anteriores deciden con una regla de tamaño. Este decide con el significado. No tiene un largo fijo. Un fragmento dura hasta que la oración siguiente ya no se parece a la anterior.</p>
+<pre>embeddings = HuggingFaceEmbeddings(
+    model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    model_kwargs={"device": "cpu"},
+)
+splitter = SemanticChunker(
+    embeddings,
+    breakpoint_threshold_type="percentile",
+    breakpoint_threshold_amount=70,
+)</pre>
+        <p><code>SemanticChunker</code> parte el texto en oraciones, embebe cada una y mide la distancia coseno con la siguiente. La mayoría de los pares de oraciones vecinas se parecen un poco, porque el párrafo sigue el mismo hilo. Un salto grande —poca similitud— marca un lugar donde el tema parece cambiar. Esos saltos son los candidatos a corte.</p>
+        <p>No se corta en todos los saltos. Se corta en los que superan un umbral. Con <code>percentile</code> y <code>70</code>, el umbral es el percentil 70 de esas distancias: el 30 % de los saltos más grandes abre un fragmento nuevo, y el 70 % más chico se queda dentro del mismo bloque. En un documento largo el material de la clase usa el percentil 95, un umbral más alto, que solo corta en los saltos realmente bruscos. Este reglamento es corto. Con 95 casi no habría cortes. Con 70 se ven varios, que es lo que la práctica quiere mostrar.</p>
+        <p>El propio script deja comentada la otra regla estadística. En lugar de un percentil, se puede cortar cuando la distancia pasa la media más 1,5 desviaciones estándar:</p>
+<pre>SemanticChunker(
+    embeddings,
+    breakpoint_threshold_type="standard_deviation",
+    breakpoint_threshold_amount=1.5,
+)</pre>
+        <p>Las dos reglas miran la misma lista de distancias. El percentil dice “cortá en la fracción más alta”. La desviación dice “cortá en lo que se aleja de lo habitual en este documento”. En un texto donde todas las oraciones se parecen, las dos cortan poco. En un texto con un cambio abrupto, las dos lo marcan.</p>
+        <div class="metrics">
+          <div class="metric"><b>7</b><span>fragmentos, sin tamaño fijo</span></div>
+          <div class="metric"><b>901</b><span>caracteres en el más largo</span></div>
+          <div class="metric"><b>70</b><span>percentil de distancia entre oraciones</span></div>
+        </div>
+        <p>No hay metadatos de título. El markdown entra como texto más: los <code>##</code> son caracteres, no una instrucción de corte. Esta es la tabla de la corrida.</p>
+        <table>
+          <thead>
+            <tr><th>Fragmento</th><th>Caracteres</th><th>De qué habla</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td>156</td><td>Título y las dos primeras oraciones de asistencia: 80 % y faltas por encuentro.</td></tr>
+            <tr><td>2</td><td>901</td><td>Certificado médico, condición de libre, exámenes de junio y el plazo de 3 días. Tres temas en un solo bloque.</td></tr>
+            <tr><td>3</td><td>223</td><td>Solo la penalización: 10 % por día y cero al cuarto día.</td></tr>
+            <tr><td>4</td><td>317</td><td>La excepción por fallas de conexión, pegada a horarios y préstamo de la biblioteca.</td></tr>
+            <tr><td>5</td><td>97</td><td>Reserva de salas de estudio. Una sola idea.</td></tr>
+            <tr><td>6</td><td>168</td><td>Hay que declarar la herramienta de IA y la sección donde intervino.</td></tr>
+            <tr><td>7</td><td>167</td><td>La sanción: anular la entrega y derivar al régimen de convivencia.</td></tr>
+          </tbody>
+        </table>
+        <div class="split">
+          <article class="col good">
+            <span class="tag">Fragmento 3, un tema solo</span>
+<pre>Cada día de retraso resta un 10 % de la nota del trabajo. El descuento se aplica sobre la nota obtenida, no sobre la nota máxima. Al cuarto día la entrega se considera no presentada y la calificación de ese trabajo es cero.</pre>
+          </article>
+          <article class="col bad">
+            <span class="tag">Fragmento 4, dos temas pegados</span>
+<pre>No hay excepción por fallas de conexión reclamadas después del cierre. ## Servicios
+
+### Biblioteca
+
+La biblioteca abre de lunes a viernes, de 8:00 a 21:00. … El préstamo de libros es por siete días…</pre>
+          </article>
+        </div>
+        <p>El fragmento 3 es el caso a favor: la penalización suena distinto del plazo de 3 días y distinto del horario, y el corte la deja sola. Una búsqueda por “cuánto descuenta el retraso” puede recuperar exactamente ese párrafo.</p>
+        <p>El fragmento 2 y el 4 son el caso en contra. El reglamento está escrito todo en el mismo registro, el de una norma. “El examen es escrito” y “los trabajos se aceptan hasta 3 días” se parecen más entre sí, para este modelo, que “penalización de la nota” y “horario de biblioteca”. Por eso el fragmento 2 se come Evaluación entera —certificado, libre, exámenes y plazo— y el 4 salta de Entregas a Biblioteca sin que el encabezado <code>## Servicios</code> fuerce un corte. Los títulos no son una señal para este splitter. Solo lo es la distancia entre oraciones.</p>
+        <div class="call warn">
+          <strong class="lbl">Cuándo gana y cuándo pierde</strong>
+          <p>Gana cuando el cambio de tema es brusco: la penalización del 10 % quedó sola, y Uso de IA se partió en declaración (fragmento 6) y sanción (fragmento 7). Pierde cuando todo el texto suena parecido. En un reglamento, un manual de estilo único o una norma, hace falta otra señal —los títulos— que este corte no mira.</p>
+        </div>
+        <p>Tampoco controla el largo. 901 caracteres en un solo fragmento es, para el modelo que después responde, mucho contexto mezclado. 97 caracteres es una idea limpia. Los dos salieron de la misma regla. Quien necesite un máximo además del corte semántico tiene que combinarlo con un tope, que es lo que el recursivo sí tiene.</p>
+      </section>
+
+      <section class="block" id="jerarquico">
+        <p class="kicker">04_jerarquico.py</p>
+        <h2>Se busca con el hijo y se responde con el padre</h2>
+        <p>Las estrategias anteriores le dan a la búsqueda y al modelo el mismo trozo. Este script separa las dos necesidades que pelean desde el principio del chunking. El hijo es corto, para que el embedding apunte a una idea. El padre es más largo, y es lo que vuelve al modelo.</p>
+<pre>padre = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=0)
+hijo = RecursiveCharacterTextSplitter(chunk_size=90, chunk_overlap=0)
+
+vectorstore = InMemoryVectorStore(embedding=embeddings)
+docstore = InMemoryStore()
+retriever = ParentDocumentRetriever(
+    vectorstore=vectorstore,
+    docstore=docstore,
+    child_splitter=hijo,
+    parent_splitter=padre,
+)</pre>
+        <p>Al agregar el documento, el retriever lo parte en padres de hasta 500 caracteres y cada padre en hijos de hasta 90. Los hijos se embeben y se guardan en el vector store: ahí se busca. Los padres se guardan en un almacén clave-valor, el docstore, con un identificador. Cada hijo recuerda cuál es su padre. En este script los dos almacenes son memoria. En un laboratorio que persiste, el vector store de los hijos se cambia por algo como Chroma, y el docstore del padre puede ser Redis o SQL. La idea no cambia: un índice para buscar, otro para recuperar el texto largo.</p>
+        <p>La consulta del script es la de toda la clase: «¿Hasta cuándo puedo entregar un trabajo con retraso?». El retriever embebe esa frase, busca el hijo más cercano y devuelve el padre que lo contiene. El script además imprime el hijo, para que se vea la diferencia.</p>
+        <div class="metrics">
+          <div class="metric"><b>86</b><span>caracteres del hijo que matcheó</span></div>
+          <div class="metric"><b>267</b><span>caracteres del padre devuelto</span></div>
+          <div class="metric"><b>3 días</b><span>la respuesta está en el padre</span></div>
+        </div>
+        <div class="split">
+          <article class="col violet">
+            <span class="tag">Hijo indexado</span>
+<pre>Los trabajos se aceptan hasta 3 días después de la fecha límite. El plazo se cuenta en</pre>
+            <p class="muted">Frase cortada. Alcanza para que el embedding apunte a “3 días” y “fecha límite”. No alcanza para responder solo: falta desde qué hora y por dónde se entrega.</p>
+          </article>
+          <article class="col blue">
+            <span class="tag">Padre devuelto al modelo</span>
+<pre>Los trabajos se aceptan hasta 3 días después de la fecha límite. El plazo se cuenta en días corridos desde las 23:59 del día de entrega publicado en el campus. No se reciben archivos por correo ni por mensaje privado: la única vía válida es la tarea de la plataforma.</pre>
+          </article>
+        </div>
+        <p>El padre completa la frase del hijo y agrega dos reglas que la pregunta necesita: el plazo corre desde las 23:59 y la única vía es la tarea de la plataforma. El naive habría podido devolver “Los tra” o “bajos se aceptan” sin el resto. El recursivo habría devuelto un trozo de unos 40 tokens, con metadatos de sección, y no este párrafo entero. El semántico podría haber devuelto el bloque de 901 caracteres, con exámenes y asistencia mezclados.</p>
+        <div class="call warn">
+          <strong class="lbl">El padre no es toda la subsección</strong>
+          <p>«Cada día de retraso resta un 10 %» y «al cuarto día la calificación es cero» quedaron en otro padre. Cada párrafo entra solo en el tope de 500 caracteres, y el solapamiento del padre es 0, así que no comparten texto. Para “hasta cuándo”, el párrafo devuelto alcanza. Para “cuánto descuenta el retraso”, esta misma consulta no trae la regla: habría que pegar en el hijo de ese otro párrafo. Buscar fino y devolver el padre resuelve la frase cortada. No junta solo por eso todas las cláusulas vecinas.</p>
+        </div>
+        <p>Por eso los dos tamaños se eligen juntos. Un hijo de 90 caracteres aísla “3 días” y “fecha límite” y deja afuera la biblioteca. Un padre de 500 alcanza para el párrafo de la vía de entrega y se queda corto para la subsección completa, que incluye la penalización. Si el padre fuera la sección Evaluación entera, el modelo volvería a recibir exámenes, plazo y descuento en el mismo bloque, que es el problema del fragmento demasiado grande. El número 500 de este script es el compromiso para este reglamento corto, medido en caracteres, no en tokens.</p>
+      </section>
+
+      <section class="block" id="elegir">
+        <p class="kicker">Lectura conjunta</p>
+        <h2>Qué conviene según lo que se quiera recuperar</h2>
+        <p>Las cuatro leyeron el mismo archivo. La diferencia está en qué unidad queda indexada y qué unidad ve el modelo.</p>
+        <ul>
+          <li>El corte naive muestra el fallo de base: tamaño fijo, sin idioma y sin estructura. En esta corrida parte “obliga”, “exámenes” y hasta el título <code>## Servicios</code>. Es el ejemplo de lo que hay que evitar, no una opción para producción.</li>
+          <li>El recursivo es el que mejor describe este reglamento como documento. Palabras enteras, un poco de contexto repetido en el solapamiento, y la sección en los metadatos. Sigue pudiendo dejar una idea a caballo de dos fragmentos. El solapamiento de 8 tokens mitiga eso.</li>
+          <li>El semántico gana cuando el cambio de tema es brusco. La penalización del 10 % quedó sola, y Uso de IA se partió en declaración y sanción. Pierde cuando todo el texto suena a norma: el fragmento de 901 caracteres se come tres temas, y el encabezado de Servicios no lo frena.</li>
+          <li>El jerárquico separa el problema en dos. El hijo corto afina la búsqueda. El padre le da al modelo una unidad legible. En esta consulta esa unidad fue el párrafo de los 3 días, no la subsección completa. La regla del 10 % quedó en otro padre.</li>
+        </ul>
+        <p>En un sistema real estas ideas se combinan. Se puede partir por títulos, como el recursivo, y dentro de una sección larga usar un corte semántico con un tope de tokens. Se puede indexar hijos y devolver padres, y guardar en el metadato del padre la misma jerarquía de títulos. La clase muestra cada pieza por separado para que se vea qué aporta cada una cuando las otras no están.</p>
+        <p>Lo que no cambia de una estrategia a otra: el modelo que responde solo ve lo que la búsqueda le alcanza. Si el fragmento correcto no existe porque el corte lo destruyó, ninguna similitud lo va a encontrar.</p>
+      </section>
+
+      <section class="block" id="preguntas">
+        <p class="kicker">Las de la animación</p>
+        <h2>Cuatro preguntas, con la respuesta desarrollada</h2>
+        <p>La animación las deja para comentar en clase. Acá están respondidas con lo que esta guía ya recorrió.</p>
+        <h3>¿Qué pasaría si cada fragmento fuera una página entera? ¿Y una sola frase?</h3>
+        <p>Una página entera mezcla temas. En este reglamento, una “página” de Evaluación junta la nota mínima, las mesas de junio y julio, los 3 días, el 10 % y el cero al cuarto día. El vector es un promedio. La pregunta por el plazo recupera también los exámenes, y la pregunta por los exámenes recupera también el plazo. El modelo recibe de más y tiene que elegir adentro del fragmento, que es justo el trabajo que el chunking tenía que haber hecho antes.</p>
+        <p>Una sola frase busca con precisión y responde con hambre. «Los trabajos se aceptan hasta 3 días después de la fecha límite» matchea muy bien y omite las 23:59, la plataforma y el cero del cuarto día. El modelo completa esos huecos con lo que recuerda de otros reglamentos. Eso es una alucinación apoyada en un fragmento verdadero: el “3” es correcto y el resto se inventó. El hijo del ejemplo jerárquico está a un paso de ese fallo. Se salva porque quien responde no es el hijo, es el padre.</p>
+        <h3>¿Por qué la pregunta debe pasar por el mismo modelo de embeddings que los documentos?</h3>
+        <p>Porque la comparación es entre puntos de un mismo espacio. Cada modelo de embeddings define sus ejes. Un vector de 384 números producido por el modelo multilingüe de esta clase no se mide contra un vector de otro modelo, aunque los dos “representen significado”. Cambiar de modelo a mitad de camino obliga a rehacer la ingesta entera: todos los fragmentos vuelven a embeberse. La pregunta de las 15:00 y el reglamento ingerido a la mañana tienen que haber pasado por el mismo modelo, con la misma configuración.</p>
+        <h3>Si el reglamento cambia mañana, ¿qué hay que actualizar: el modelo o la base vectorial?</h3>
+        <p>La base. Se reemplaza el documento, se vuelven a partir los fragmentos, se calculan los vectores nuevos con el mismo modelo de embeddings y se sustituyen las fichas viejas. El LLM no se reentrena. La próxima pregunta ya lee “5 días” si el párrafo ahora dice “5 días”. Si además se cambiara el modelo de embeddings, ahí sí habría que rehacer todos los vectores, los del documento nuevo y los del resto del corpus, porque el espacio dejó de ser comparable.</p>
+        <h3>¿Qué debería responder el sistema si ningún fragmento habla del tema preguntado?</h3>
+        <p>Que en los documentos recuperados no está la respuesta. El top-k igual devuelve k fragmentos: los menos lejanos, que pueden ser malos. La instrucción del prompt tiene que decirlo de antemano: responde solo con el contexto y, si el dato no está, dilo. Sin esa frase, el modelo usa los fragmentos flojos como excusa y completa con su entrenamiento. Una pregunta por el estacionamiento, contra este reglamento, no tiene fragmento bueno. La respuesta correcta es que el reglamento recuperado no habla del estacionamiento. Inventar un precio por hora sería la alucinación del principio de la clase, ahora con documentos de por medio.</p>
+      </section>
+
+      <section class="block" id="cierre">
+        <p class="kicker">Sin mirar la página</p>
+        <h2>Autoevaluación</h2>
+        <p>Diez preguntas sobre el reglamento y los cuatro cortes. Elegí una opción y seguí hasta el final: ahí aparece el resultado y, si hace falta, las secciones que conviene volver a leer. Ocho aciertos o más: la clase quedó. Entre cinco y siete: repasá las que fallaste. Menos de cinco: releé esas secciones antes de reintentar.</p>
+        <div id="quiz"></div>
+        <p class="muted">Material de la clase, por si querés verlo en el formato original: la <a href="../clase1/RAG%20paso%20a%20paso.html">animación</a>, el <a href="../clase1/analisis_ejemplos.html">análisis de la corrida</a> y el <a href="../clase1/README.md">README</a> con los comandos. La <a href="clase2.html">clase 2</a> abre el embedding que acá quedó como una lista de números: cómo se mide el parecido y cómo se busca el punto sin recorrer toda la base.</p>
+      </section>
+    </main>
+  </div>
+</div>
+<script>
+(() => {
+  const links = [...document.querySelectorAll('.toc a')];
+  const sections = links
+    .map(a => document.querySelector(a.getAttribute('href')))
+    .filter(Boolean);
+  if (!('IntersectionObserver' in window)) return;
+  const visible = new Set();
+  const obs = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) visible.add(entry.target);
+      else visible.delete(entry.target);
+    });
+    const current = sections.find(s => visible.has(s));
+    links.forEach(a => {
+      const on = current && a.getAttribute('href') === '#' + current.id;
+      if (on) a.setAttribute('aria-current', 'true');
+      else a.removeAttribute('aria-current');
+    });
+  }, { rootMargin: '-10% 0px -70% 0px', threshold: 0 });
+  sections.forEach(s => obs.observe(s));
+})();
+
+(() => {
+  const preguntas = [
+    {
+      texto: 'Le preguntan al modelo «¿Hasta cuándo puedo entregar un trabajo con retraso?» y el modelo no tiene el reglamento. Responde: «Tenés una semana y, si falla la plataforma, mandalo por correo.» ¿Qué es eso?',
+      opciones: [
+        'Una alucinación: suena a reglamento y el dato está inventado.',
+        'Un rechazo: el modelo avisa que no vio el documento.',
+        'Un embedding: el vector de la pregunta quedó lejos de todos los fragmentos.',
+        'Un top-k: devolvió los tres fragmentos más cercanos.'
+      ],
+      correcta: 0,
+      seccion: 'problema',
+      nombre: 'El problema'
+    },
+    {
+      texto: 'Mañana el reglamento pasa de 3 días a 5, y se sigue usando el mismo modelo de embeddings. ¿Qué hay que actualizar?',
+      opciones: [
+        'Reentrenar el LLM con la cláusula nueva.',
+        'Volver a ingerir el documento en la base vectorial.',
+        'Cambiar de modelo de embeddings para que el 5 entre en el espacio.',
+        'Pegar el PDF entero en el prompt de cada pregunta.'
+      ],
+      correcta: 1,
+      seccion: 'fases',
+      nombre: 'Las dos fases'
+    },
+    {
+      texto: '¿Qué pasa si cada fragmento es la página entera de Evaluación?',
+      opciones: [
+        'La búsqueda es más precisa, porque el fragmento tiene más texto.',
+        'El vector promedia nota, mesas, plazo y descuento. Quien pregunta por los 3 días también recibe los exámenes.',
+        'El solapamiento deja de hacer falta, porque la página ya está entera.',
+        'El modelo ya no puede completar datos que no están escritos.'
+      ],
+      correcta: 1,
+      seccion: 'ingesta',
+      nombre: 'La ingesta'
+    },
+    {
+      texto: '¿Por qué la pregunta tiene que pasar por el mismo modelo de embeddings que los documentos?',
+      opciones: [
+        'Porque si no, el LLM no entiende la pregunta en español.',
+        'Porque un coseno solo es válido cuando vale exactamente 1.',
+        'Porque cada modelo define su propio espacio, y vectores de modelos distintos no se comparan.',
+        'Porque el modelo de embeddings es el que redacta la respuesta.'
+      ],
+      correcta: 2,
+      seccion: 'consulta',
+      nombre: 'La consulta'
+    },
+    {
+      texto: 'En el ejemplo de la clase, Penalización («cada día resta un 10 %») queda segunda, con coseno 0,84. La pregunta era «¿hasta cuándo?». ¿Qué significa ese puesto?',
+      opciones: [
+        'Que esa cláusula responde la pregunta.',
+        'Que está cerca del tema «retraso» y no contesta «hasta cuándo».',
+        'Que 0,84 es un error y hay que sacar el fragmento del índice.',
+        'Que el coseno se lee al revés: más cerca de 1, menos parecido.'
+      ],
+      correcta: 1,
+      seccion: 'consulta',
+      nombre: 'La consulta'
+    },
+    {
+      texto: 'Alguien pregunta por el estacionamiento. La base solo tiene el reglamento académico, y el top-k igual devuelve 3 fragmentos. ¿Qué tiene que hacer el sistema?',
+      opciones: [
+        'Responder con el fragmento menos lejano, aunque hable de la biblioteca.',
+        'Reentrenar el modelo para que sepa de estacionamientos.',
+        'Decir que en los documentos recuperados no está la respuesta.',
+        'Devolver el reglamento entero para que el modelo busque adentro.'
+      ],
+      correcta: 2,
+      seccion: 'consulta',
+      nombre: 'La consulta'
+    },
+    {
+      texto: 'El corte naive de 80 caracteres y solapamiento 0 parte «exámenes» en «exám» y «enes». ¿Qué implica para la búsqueda?',
+      opciones: [
+        'El embedding de «exám» apunta igual a «examen», porque el modelo completa la palabra.',
+        'Ninguno de los dos fragmentos tiene la palabra entera. Un vector de «exám» no apunta a «examen».',
+        'Los metadatos de sección guardan el título completo y compensan el corte.',
+        'El solapamiento de 8 tokens cose la palabra en los dos lados.'
+      ],
+      correcta: 1,
+      seccion: 'naive',
+      nombre: 'Corte naive'
+    },
+    {
+      texto: 'En el recursivo, el fragmento de los 3 días termina con la frase abierta («publicado en el»). ¿Qué viaja igual con ese texto?',
+      opciones: [
+        'Nada: si la frase se corta, se pierde de qué sección es.',
+        'Los metadatos Módulo, Sección y Subsección: Evaluación → Entregas con retraso.',
+        'El padre de 500 caracteres, con el 10 % de descuento incluido.',
+        'El percentil 70, que obliga a cerrar la idea.'
+      ],
+      correcta: 1,
+      seccion: 'recursivo',
+      nombre: 'Corte recursivo'
+    },
+    {
+      texto: 'El semántico junta exámenes y el plazo de 3 días en un fragmento de 901 caracteres. ¿Por qué?',
+      opciones: [
+        'Porque el percentil 70 exige un tamaño mínimo de 900 caracteres.',
+        'Porque el encabezado ## Evaluación prohíbe cortar dentro de la sección.',
+        'Porque mide el tope en tokens de cl100k_base y 40 tokens no alcanzan para Evaluación.',
+        'Porque esas oraciones suenan al mismo registro de norma y la distancia entre ellas no pega un salto.'
+      ],
+      correcta: 3,
+      seccion: 'semantico',
+      nombre: 'Corte semántico'
+    },
+    {
+      texto: 'La consulta es «¿Hasta cuándo puedo entregar un trabajo con retraso?». El hijo que matchea tiene 86 caracteres y corta en «El plazo se cuenta en». ¿Qué vuelve al modelo?',
+      opciones: [
+        'Solo el hijo, porque es el texto que matcheó la búsqueda.',
+        'El padre de ese párrafo: los 3 días, las 23:59 y la plataforma. El 10 % por día quedó en otro padre.',
+        'La subsección completa, descuento incluido, porque el padre solapa 8 tokens.',
+        'El fragmento naive que contiene «exám».'
+      ],
+      correcta: 1,
+      seccion: 'jerarquico',
+      nombre: 'Corte jerárquico'
+    }
+  ];
+
+  const raiz = document.getElementById('quiz');
+  let paso = 0;
+  const respuestas = preguntas.map(() => null);
+
+  function boton(texto, clase) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn' + (clase ? ' ' + clase : '');
+    b.textContent = texto;
+    return b;
+  }
+
+  function pintarPregunta() {
+    raiz.textContent = '';
+    const p = preguntas[paso];
+    const prog = document.createElement('div');
+    prog.className = 'quiz-progress';
+    const etiqueta = document.createElement('p');
+    etiqueta.textContent = 'Pregunta ' + (paso + 1) + ' de ' + preguntas.length;
+    const barra = document.createElement('div');
+    barra.className = 'quiz-bar';
+    const lleno = document.createElement('i');
+    lleno.style.width = ((paso + 1) / preguntas.length * 100) + '%';
+    barra.append(lleno);
+    prog.append(etiqueta, barra);
+
+    const pregunta = document.createElement('p');
+    pregunta.className = 'quiz-q';
+    pregunta.id = 'quiz-q';
+    pregunta.textContent = p.texto;
+
+    const field = document.createElement('fieldset');
+    field.className = 'quiz-opts';
+    const legend = document.createElement('legend');
+    legend.textContent = p.texto;
+    field.append(legend);
+    p.opciones.forEach((texto, i) => {
+      const label = document.createElement('label');
+      label.className = 'quiz-opt';
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'opcion';
+      input.value = String(i);
+      if (respuestas[paso] === i) input.checked = true;
+      input.addEventListener('change', () => {
+        respuestas[paso] = i;
+        siguiente.disabled = false;
+      });
+      const span = document.createElement('span');
+      span.textContent = texto;
+      label.append(input, span);
+      field.append(label);
+    });
+
+    const nav = document.createElement('div');
+    nav.className = 'quiz-nav';
+    const siguiente = boton(paso === preguntas.length - 1 ? 'Ver resultado' : 'Siguiente');
+    siguiente.disabled = respuestas[paso] === null;
+    siguiente.addEventListener('click', () => {
+      if (respuestas[paso] === null) return;
+      if (paso === preguntas.length - 1) pintarResultado();
+      else { paso += 1; pintarPregunta(); }
+    });
+    nav.append(siguiente);
+    if (paso > 0) {
+      const atras = boton('Anterior', 'ghost');
+      atras.addEventListener('click', () => { paso -= 1; pintarPregunta(); });
+      nav.prepend(atras);
+    }
+    raiz.append(prog, pregunta, field, nav);
+  }
+
+  function veredicto(aciertos) {
+    const n = preguntas.length;
+    if (aciertos >= 8) {
+      return {
+        clase: 'ok',
+        titulo: aciertos + ' de ' + n + '. La clase quedó.',
+        detalle: aciertos === n
+          ? 'Podés seguir. El resultado no marca ninguna sección para repasar.'
+          : 'Podés seguir. Si querés dejarla redonda, las de abajo son las que fallaste.'
+      };
+    }
+    if (aciertos >= 5) {
+      return {
+        clase: 'warn',
+        titulo: aciertos + ' de ' + n + '. Conviene repasar antes de seguir.',
+        detalle: 'La clase todavía no quedó. Volvé a leer las secciones de abajo y después reintentá.'
+      };
+    }
+    return {
+      clase: 'warn',
+      titulo: aciertos + ' de ' + n + '. Conviene releer la clase.',
+      detalle: 'Empezá por las secciones de abajo. Cuando las vuelvas a leer, reintentá la autoevaluación.'
+    };
+  }
+
+  function pintarResultado() {
+    raiz.textContent = '';
+    const fallos = preguntas
+      .map((p, i) => ({ p, elegida: respuestas[i] }))
+      .filter(item => item.elegida !== item.p.correcta);
+    const aciertos = preguntas.length - fallos.length;
+    const v = veredicto(aciertos);
+
+    const caja = document.createElement('div');
+    caja.className = 'call quiz-result ' + v.clase;
+    caja.setAttribute('role', 'status');
+    const titulo = document.createElement('strong');
+    titulo.className = 'lbl';
+    titulo.textContent = v.clase === 'ok' ? 'Podés seguir' : 'Repasá';
+    const h = document.createElement('p');
+    const fuerte = document.createElement('b');
+    fuerte.textContent = v.titulo;
+    h.append(fuerte);
+    const detalle = document.createElement('p');
+    detalle.textContent = v.detalle;
+    caja.append(titulo, h, detalle);
+
+    const nav = document.createElement('div');
+    nav.className = 'quiz-nav';
+    const otra = boton('Volver a intentar', 'ghost');
+    otra.addEventListener('click', () => {
+      paso = 0;
+      respuestas.fill(null);
+      pintarPregunta();
+    });
+    nav.append(otra);
+
+    raiz.append(caja);
+    if (fallos.length) {
+      const lista = document.createElement('ul');
+      lista.className = 'quiz-miss';
+      fallos.forEach(item => {
+        const li = document.createElement('li');
+        const enlace = document.createElement('a');
+        enlace.href = '#' + item.p.seccion;
+        enlace.textContent = item.p.nombre;
+        const porque = document.createElement('p');
+        porque.textContent = 'Elegiste: ' + item.p.opciones[item.elegida] + ' La respuesta de la clase es: ' + item.p.opciones[item.p.correcta];
+        li.append(enlace, porque);
+        lista.append(li);
+      });
+      raiz.append(lista);
+    }
+    raiz.append(nav);
+    caja.scrollIntoView({ block: 'nearest' });
+  }
+
+  pintarPregunta();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clase 2 — Bases vectoriales y embeddings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="guia.css">
+</head>
+<body>
+<div class="wrap">
+  <p class="crumb"><a href="../index.html">Guía de estudio</a> · Clase 2</p>
+  <header class="page">
+    <p class="kicker">Clase 2</p>
+    <h1>Bases vectoriales y embeddings</h1>
+    <p class="lede">En la clase 1 el embedding era una lista de números y “cerca” quería decir parecido. Acá se abre esa caja: qué mide cada métrica, cómo se elige el modelo, por qué comparar contra todos los vectores no escala, y cómo un índice aproximado busca el punto. Se puede leer sin haber corrido los scripts. Correrlos sirve para ver los números en la máquina.</p>
+  </header>
+
+  <div class="layout">
+    <nav class="toc" aria-label="Contenido de la clase">
+      <p>En esta clase</p>
+      <ol>
+        <li><a href="#como-leer">Cómo leerla</a></li>
+        <li><a href="#punto">De texto a punto</a></li>
+        <li><a href="#metricas">Las tres métricas</a></li>
+        <li><a href="#similitud">Coseno, punto y L2</a></li>
+        <li><a href="#modelo">Elegir modelo</a></li>
+        <li><a href="#espanol">Inglés y español</a></li>
+        <li><a href="#ann">Exacta y aproximada</a></li>
+        <li><a href="#hnsw">HNSW</a></li>
+        <li><a href="#ivf">IVF y PQ</a></li>
+        <li><a href="#benchmark">El trade-off</a></li>
+        <li><a href="#produccion">En producción</a></li>
+        <li><a href="#cierre">Autoevaluación</a></li>
+      </ol>
+    </nav>
+
+    <main>
+      <section class="block" id="como-leer">
+        <p class="kicker">Antes de empezar</p>
+        <h2>Cómo leer esta guía</h2>
+        <p>El orden es el de la clase. Cada sección usa la anterior. Los recuadros violetas son definiciones. Los azules son una cuenta o un ejemplo que se puede rehacer con la mano. Los ámbar marcan una lectura equivocada de un número. Los verdes son el resultado que hay que poder señalar en la salida de un script.</p>
+        <p>Hace falta la <a href="clase1.html">clase 1</a> en una sola idea: un fragmento se vuelve un vector, la pregunta se vuelve un vector con el mismo modelo, y se recuperan los más cercanos. Esta clase dice qué significa “cercano” y cómo se encuentra ese vecino cuando hay millones.</p>
+        <p>El material original es la página <a href="../clase2/Bases%20vectoriales%20y%20embeddings.html">Bases vectoriales y embeddings</a>. Tiene un plano interactivo: un vector azul quieto y uno violeta al que se le cambia el ángulo y el largo, y se ven mover el coseno, el producto punto y la distancia. Los cuatro scripts están en <code>clase2/pruebas/</code>. El <a href="../clase2/README.md">README</a> tiene los comandos. Esta guía explica las dos cosas, así que se puede estudiar solo con esta página.</p>
+      </section>
+
+      <section class="block" id="punto">
+        <p class="kicker">El objeto de la clase</p>
+        <h2>Un texto es un punto de largo fijo</h2>
+        <p>Un modelo de embeddings no devuelve un resumen. Devuelve una lista de números, siempre de la misma cantidad. Ese largo es la dimensión. Los modelos que aparecen en esta clase y en la conversación de producción usan 384, 768, 1536 o 3072. El multilingüe de los scripts, <code>paraphrase-multilingual-MiniLM-L12-v2</code>, devuelve 384. Por eso la colección de Qdrant se crea con <code>size=384</code>: un vector de otro largo no entra en esa colección.</p>
+        <div class="call def">
+          <strong class="lbl">Vector, punto, espacio</strong>
+          <p>El vector es la lista. El punto es esa lista leída como una posición. El espacio es el conjunto de todas las posiciones posibles de esa dimensión. Dos textos viven en el mismo espacio solo si los produjo el mismo modelo, con la misma configuración. Un vector de 384 y uno de 768 ni siquiera se pueden restar: no tienen la misma cantidad de coordenadas.</p>
+        </div>
+        <p>Nadie lee el número 17 y dice “esto es la palabra balanceador”. Se lee la posición del punto respecto de otros puntos. Textos de significado cercano quedan cerca. “Cerca” no es una propiedad del texto: es el resultado de una métrica. Cambiar la métrica puede cambiar quién es el vecino, aunque los puntos no se hayan movido.</p>
+        <p>El plano de la clase dibuja dos ejes para que el ángulo se vea. El vector de verdad tiene cientos de ejes. Todo lo que sigue —el coseno, el grafo, las celdas— ocurre en ese espacio grande. El dibujo es una ilustración de dos dimensiones, no el embedding.</p>
+        <p>De la clase 1 queda también esto: el vector no se “destraduce” a la frase. La base guarda el vector para comparar y el texto original para devolverlo. Esta clase se ocupa de la comparación y del índice que la acelera.</p>
+      </section>
+
+      <section class="block" id="metricas">
+        <p class="kicker">Qué quiere decir cerca</p>
+        <h2>Coseno, producto punto y distancia L2</h2>
+        <p>Las tres miran el mismo par de vectores y contestan preguntas distintas. Mezclarlas es el error de leer un ranking como si cualquier número alto fuera “más parecido”.</p>
+
+        <h3>Coseno: el ángulo</h3>
+        <p>El coseno del ángulo entre u y v es</p>
+<pre>cos θ = (u · v) / (‖u‖ ‖v‖)</pre>
+        <p><code>u · v</code> es el producto punto: se multiplican las coordenadas de a una y se suman. <code>‖u‖</code> es la norma, el largo del vector: la raíz de la suma de los cuadrados de sus coordenadas. El coseno vale 1 si apuntan al mismo lado, 0 si son perpendiculares, y puede bajar de 0 si apuntan a lados opuestos. En embeddings de texto, los parecidos útiles suelen estar entre 0 y 1. Más cerca de 1, más parecido el significado, <em>según esta métrica</em>.</p>
+        <p>Alargar un vector no cambia el coseno. Si v es el doble de u y apunta al mismo lado, el numerador se duplica y la norma de v también: el cociente sigue en 1. Por eso el coseno se usa cuando importa la dirección del significado y no cuántos tokens tenía el fragmento.</p>
+
+        <h3>Producto punto: la proyección, y un atajo</h3>
+<pre>u · v = u₁v₁ + u₂v₂ + … + u_d v_d</pre>
+        <p>Es la proyección de uno sobre el otro, sin dividir por los largos. Si uno de los dos es muy largo, el punto sube aunque el ángulo no haya mejorado. Si los dos están normalizados —norma 1, cada uno dividido por su largo— el denominador del coseno vale 1 y el producto punto <em>coincide</em> con el coseno. Esa cuenta es más barata: son d multiplicaciones y una suma, sin las normas. Muchos índices guardan los vectores ya normalizados y buscan por producto punto para obtener el orden del coseno.</p>
+
+        <h3>Distancia L2: la recta entre los extremos</h3>
+<pre>‖u − v‖ = √( (u₁ − v₁)² + … + (u_d − v_d)² )</pre>
+        <p>Es la distancia euclidiana. Acá el número bajo es el cercano: 0 es el mismo punto. Crece si un vector es más largo, aunque los dos apunten al mismo lado. Un ranking por L2 y un ranking por coseno pueden poner primero a documentos distintos cuando los vectores no tienen el mismo largo.</p>
+
+        <div class="call ex">
+          <strong class="lbl">La misma cuenta, con números chicos</strong>
+          <p>u = (3, 4). Su norma es √(9 + 16) = 5. v = (6, 8), el doble, misma dirección, norma 10.</p>
+          <p>Producto punto: 3·6 + 4·8 = 50. Coseno: 50 / (5 · 10) = 1. Distancia L2: √((3−6)² + (4−8)²) = √(9 + 16) = 5. Misma dirección, coseno perfecto, y los extremos igual están a distancia 5. Alargar movió el punto. No movió el ángulo.</p>
+          <p>w = (4, −3), norma 5. Producto punto con u: 3·4 + 4·(−3) = 0. Coseno 0: son perpendiculares. L2: √((3−4)² + (4−(−3))²) = √50 ≈ 7,07.</p>
+          <p>Si se normaliza u, queda (3/5, 4/5) = (0,6, 0,8). v normalizado es el mismo punto. El producto punto entre los dos es 0,36 + 0,64 = 1, que es el coseno. Recién ahí las dos métricas dicen lo mismo.</p>
+        </div>
+        <p>En el plano de la clase el vector azul está quieto, a 28° y con un largo fijo. El violeta se gira y se estira. Girar cambia el coseno. Estirar, con el ángulo quieto, deja el coseno en 1 y mueve el producto punto y la L2. Esa es la frase que hay que poder decir sin el dibujo delante.</p>
+        <div class="call warn">
+          <strong class="lbl">Cómo se lee un ranking</strong>
+          <p>Coseno y producto punto: más alto, más cerca, y solo son comparables entre sí si se sabe si los vectores estaban normalizados. L2: más bajo, más cerca. Un 12 de producto punto al lado de un 0,8 de coseno no se ordenan juntos. Son escalas distintas, el mismo aviso que en la <a href="clase3.html">clase 3</a> separa el score de BM25 del coseno.</p>
+        </div>
+      </section>
+
+      <section class="block" id="similitud">
+        <p class="kicker">01_similitud.py</p>
+        <h2>Las tres métricas sobre las mismas frases</h2>
+        <p>El script embebe una consulta y tres documentos con el modelo multilingüe, sin normalizar. Después imprime, para cada documento, el coseno, el producto punto y la distancia L2 contra la consulta.</p>
+<pre>doc_vecs = model.encode(docs, normalize_embeddings=False)
+query_vec = model.encode([query], normalize_embeddings=False)</pre>
+        <p><code>normalize_embeddings=False</code> es la decisión del experimento. Los vectores salen con el largo que les dio el modelo, no forzados a norma 1. Por eso el producto punto y la L2 pueden ordenar distinto que el coseno: las dos primeras responden también al largo. Si el script normalizara, el producto punto repetiría el coseno y la práctica no mostraría la diferencia.</p>
+        <p>La consulta es «¿Cómo distribuir y balancear solicitudes en la red?». Los tres documentos:</p>
+        <ol>
+          <li>El API Gateway autentica usuarios y centraliza políticas de rate limiting.</li>
+          <li>El balanceador distribuye tráfico entrante entre instancias de backend.</li>
+          <li>La amortización de pasivos financieros se registra en asientos contables.</li>
+        </ol>
+        <div class="call ok">
+          <strong class="lbl">Qué hay que ver en el coseno</strong>
+          <p>El documento 2 tiene que quedar primero. “Distribuir tráfico” es la misma idea que “distribuir y balancear solicitudes”, con otras palabras. El 1 es infraestructura vecina —un gateway también está en el camino de una solicitud— y no responde cómo se reparte la carga. El 3 habla de contabilidad: en el coseno tiene que quedar último, claramente más abajo. Si el 3 ganara, el modelo no estaría separando temas.</p>
+        </div>
+        <p>El producto punto y la L2 se leen en su propia columna. Un documento puede tener el mejor coseno y no el mejor producto punto, porque su vector salió más corto. La L2 se lee al revés: el vecino es el número chico. El resultado de la prueba no es que las tres columnas coincidan. Es poder explicar, con estas tres frases, por qué pueden no coincidir.</p>
+        <p>Los cuatro decimales se mueven si cambia la revisión del modelo. El orden del coseno —balanceador, después el gateway, amortización al final— es lo que la prueba está mirando. No hace falta memorizar el 0,72 de una corrida.</p>
+      </section>
+
+      <section class="block" id="modelo">
+        <p class="kicker">Qué modelo embebe</p>
+        <h2>MTEB, la memoria y los prefijos</h2>
+        <div class="call def">
+          <strong class="lbl">MTEB</strong>
+          <p>Massive Text Embedding Benchmark. Ordena modelos de embeddings en tareas distintas: recuperación (encontrar el pasaje de una pregunta), re-ranking (reordenar candidatos), clustering (agrupar textos del mismo tema), entre otras. Un puesto alto en una tabla no es un puesto alto en todas.</p>
+        </div>
+        <p>Un modelo que lidera clustering junta textos parecidos en grupos. Puede ir atrás en recuperación, que es la tarea de esta materia: dada una pregunta, subir el pasaje que la responde. Elegir “el primero de MTEB” sin mirar la columna de retrieval es elegir el ranking de otra pregunta. Más dimensiones no arreglan un mal dominio. Un modelo enorme entrenado en papers en inglés sigue sin saber qué quiere decir “estar en el horno” en una oficina de Buenos Aires. El espacio es más fino y el idioma sigue ausente.</p>
+
+        <h3>Cuánta memoria pesa un vector</h3>
+        <p>Cada coordenada se guarda como un float32: 4 bytes. El peso de un vector es dimensión por 4. El peso de un millón es ese número por 10⁶. El grafo o las celdas del índice van aparte: esto es solo la lista de números.</p>
+        <table>
+          <thead>
+            <tr><th>Dimensión</th><th>Bytes por vector</th><th>Un millón de vectores</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>384, el de esta clase</td><td>1.536</td><td>unos 1,5 GB</td></tr>
+            <tr><td>768</td><td>3.072</td><td>unos 3,1 GB</td></tr>
+            <tr><td>1536</td><td>6.144</td><td>unos 6,1 GB</td></tr>
+            <tr><td>3072</td><td>12.288</td><td>unos 12,3 GB</td></tr>
+          </tbody>
+        </table>
+        <p>3072 es cuatro veces 768, y la memoria también: de unos 3,1 GB se pasa a unos 12,3 GB. Subir de dimensión para “que busque mejor” cuadruplica la RAM de los vectores y no compra el idioma ni la tarea que faltaban. En un millón de fragmentos, la decisión de 768 contra 3072 es una decisión de disco y de memoria, no un detalle.</p>
+
+        <h3>Modelos asimétricos</h3>
+        <p>Una pregunta es corta y está en forma de pregunta. Un pasaje es una afirmación larga. Algunos modelos —BGE y E5 son los que nombra la clase— entrenan las dos cosas con un prefijo distinto. El prefijo entra al modelo junto con el texto, como si fuera parte de la frase. Sirve para alinear una pregunta corta contra un párrafo largo: el modelo sabe, por el prefijo, cuál de los dos roles está leyendo.</p>
+<pre>query: ¿cómo balancear el tráfico?
+passage: El balanceador distribuye el tráfico entrante entre instancias de backend.</pre>
+        <p>Si el modelo se entrenó con esos prefijos, hay que ponerlos también al indexar y al consultar. Olvidar el prefijo en la pregunta y dejarlo en el pasaje, o al revés, corre los puntos: la comparación deja de ser la que el entrenamiento preparó. El multilingüe de los scripts no usa este truco. Conviene saber que existe, porque mucha documentación de embeddings lo da por hecho y el ejemplo de la clase lo muestra con estas dos frases.</p>
+        <p>El espacio de un modelo no se compara con el de otro. Cambiar o actualizar el modelo de embeddings obliga a reindexar toda la base: cada fragmento vuelve a embeberse. Los vectores viejos quedan en un sistema de coordenadas que la pregunta nueva no usa. Es el mismo motivo de la clase 1, ahora con el costo a la vista: un millón de vectores se tiran y se calculan de nuevo.</p>
+      </section>
+
+      <section class="block" id="espanol">
+        <p class="kicker">04_embeddings_espanol.py</p>
+        <h2>El mismo corpus, dos modelos</h2>
+        <p>El script corre cinco consultas en español contra diez pasajes. Las embebe dos veces: con <code>all-MiniLM-L6-v2</code>, entrenado en inglés, y con el multilingüe de la clase. El ranking es por coseno. Imprime el top 3 de cada modelo, con el score a tres decimales.</p>
+        <p>El corpus mezcla modismos, jerga de sistemas y dos frases que no tienen que ganar ninguna de estas consultas: la amortización, y el préstamo de la biblioteca. Esas dos están para ocupar puestos si un modelo se pierde.</p>
+        <table>
+          <thead>
+            <tr><th>Consulta</th><th>El pasaje que responde</th><th>Qué mirar</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>¿Dónde veo si ya me depositaron la plata?</td>
+              <td>El sueldo se cobra el primer día hábil. La plata entra en la cuenta del banco.</td>
+              <td>“Plata” y “depositaron” no están en un glosario de finanzas en inglés. El pasaje dice “sueldo” y “banco”.</td>
+            </tr>
+            <tr>
+              <td>¿Cómo consigo laburo en sistemas?</td>
+              <td>Conseguí laburo nuevo en el área de sistemas y empiezo el lunes.</td>
+              <td>“Laburo” es la palabra local. Un modelo que no la vio puede agarrarse de “sistemas” y subir el gateway o el balanceador, que también dicen de sistemas sin hablar de trabajo.</td>
+            </tr>
+            <tr>
+              <td>¿Qué pasa si llegamos tarde y estamos en el horno?</td>
+              <td>Si no entregamos el informe hoy estamos en el horno con la gerencia.</td>
+              <td>El modismo está escrito en el pasaje. Aun así, el modelo de inglés no tiene por qué tratar “en el horno” como un problema con la gerencia: puede leerlo como palabras sueltas.</td>
+            </tr>
+            <tr>
+              <td>¿Cómo repartir las solicitudes entre los servidores?</td>
+              <td>El balanceador distribuye el tráfico entrante entre las instancias del backend.</td>
+              <td>Casi no comparten palabras: repartir / distribuir, solicitudes / tráfico, servidores / instancias. Es una paráfrasis. El gateway autentica, no reparte.</td>
+            </tr>
+            <tr>
+              <td>¿Para qué sirve un índice HNSW en una base de vectores?</td>
+              <td>Un índice HNSW arma un grafo para no comparar la consulta contra todos los vectores.</td>
+              <td>Hay otro pasaje que dice “base vectorial” y “embeddings”. Compartir “vectores” no alcanza: ese pasaje no dice para qué sirve el índice.</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="call ok">
+          <strong class="lbl">Cómo leer los dos top 3</strong>
+          <p>En cada consulta, el multilingüe tendría que poner primero el pasaje de la tabla, o muy cerca. El modelo de inglés se juzga por los errores de lectura: un primer puesto que solo comparte una palabra (“sistemas”, “vectores”, “banco”) y el pasaje que de verdad responde más abajo. Donde los dos aciertan, suele haber una palabra rara compartida, como HNSW, que cualquier modelo trata como un token distinto. El fallo interesante es el modismo y la paráfrasis, no el identificador escrito igual en los dos lados.</p>
+        </div>
+        <p>La primera corrida descarga los dos modelos. Después quedan en la caché de Hugging Face. El tercer decimal se mueve con la revisión del modelo. El orden de cada top 3 es el resultado.</p>
+      </section>
+
+      <section class="block" id="ann">
+        <p class="kicker">Cuando ya no se puede mirar todo</p>
+        <h2>Búsqueda exacta y búsqueda aproximada</h2>
+        <div class="call def">
+          <strong class="lbl">k-NN exacto</strong>
+          <p>Los k vecinos más cercanos de verdad. Se compara la consulta con cada vector guardado, se ordena y se cortan los k primeros. No se pierde ningún vecino. El costo de comparar es O(N · d): N vectores, d números cada uno.</p>
+        </div>
+        <p>Con un millón de vectores de 768 dimensiones, cada consulta hace del orden de 768 millones de multiplicaciones antes de ordenar. Con el modelo de esta clase, d = 384, y el mismo millón son unos 384 millones de multiplicaciones. Es correcto y, a partir de cierto tamaño, no entra en el tiempo de una pregunta. La clase 1 podía hacerlo porque el reglamento tenía un puñado de fragmentos.</p>
+        <div class="call def">
+          <strong class="lbl">ANN</strong>
+          <p>Approximate Nearest Neighbors: vecinos más cercanos aproximados. Se deja de prometer el 100 % de los verdaderos vecinos. A cambio, un índice —un grafo o un conjunto de celdas— baja la búsqueda a algo cercano a O(log N). Se mira una fracción de los puntos, elegida para que los vecinos buenos estén en esa fracción casi siempre.</p>
+        </div>
+        <h3>Recall@K, la medida de lo que se pierde</h3>
+        <p>De los K vecinos verdaderos, cuántos aparecen en la respuesta aproximada.</p>
+<pre>Recall@K = |vecinos ANN ∩ vecinos exactos| / K</pre>
+        <div class="call ex">
+          <strong class="lbl">El ejemplo de la clase</strong>
+          <p>Los exactos, para K = 3, son los puntos 2, 5 y 9. El ANN devolvió 2, 5 y 7. La intersección es {2, 5}. Recall@3 = 2 / 3 ≈ 0,67. El 7 ocupó el lugar del 9. El ANN devolvió tres resultados, y uno no era un vecino verdadero. Devolver K cosas no es recall 1: el recall mira si esas K son las correctas.</p>
+        </div>
+        <p>Recall 1 significa que el aproximado encontró a todos los vecinos exactos. Recall 0,9 en un buscador de un asistente suele ser el trato que se acepta: una de cada diez veces, un vecino verdadero se reemplaza por otro cercano. El índice no sabe que se equivocó. Por eso el recall se mide en un laboratorio, contra una búsqueda exacta que sí se puede pagar sobre una muestra, que es lo que hace el benchmark de esta clase.</p>
+        <p>Subir el recall cuesta tiempo o memoria. Bajarlo acelera y empieza a faltar el pasaje que respondía. El ANN acelera la búsqueda. No corrige un embedding que mezcló dos temas: si el punto verdadero está al lado del punto equivocado, encontrarlo rápido sigue devolviendo el tema mezclado.</p>
+      </section>
+
+      <section class="block" id="hnsw">
+        <p class="kicker">El grafo</p>
+        <h2>HNSW: saltos largos arriba, vecinos abajo</h2>
+        <div class="call def">
+          <strong class="lbl">HNSW</strong>
+          <p>Hierarchical Navigable Small World. Un grafo de mundos pequeños, en capas. Cada nodo es un vector. Una arista une dos nodos cercanos. En la capa de arriba hay pocos nodos y los saltos son largos. En la de abajo está todo el mundo y se afina entre vecinos. La búsqueda entra arriba, salta hacia la zona de la consulta y baja de capa hasta caminar el entorno fino.</p>
+        </div>
+        <p>La precisión es alta, y el grafo entero suele vivir en RAM: cada nodo guarda su vector y la lista de vecinos. Por eso HNSW “gasta memoria para acertar”. No comprime. Acerca el recall al de la búsqueda exacta a costa de tener el índice en memoria.</p>
+        <p>Tres perillas, y conviene no mezclarlas:</p>
+        <ul>
+          <li><strong>m.</strong> Cuántos vecinos se le guarda a cada nodo. Más aristas, un grafo más denso, más RAM, una inserción más lenta y, en general, un recall mejor, porque desde cualquier punto hay más caminos hacia el vecino verdadero.</li>
+          <li><strong>ef_construct</strong> (o <code>ef_construction</code>). Qué tan ancha es la búsqueda mientras se inserta un punto y se le eligen los vecinos. Más ancho, un grafo mejor armado, y construir tarda más. Se decide al indexar. Cambiarlo rearma el grafo.</li>
+          <li><strong>hnsw_ef</strong> (el <code>ef</code> de la consulta). Qué tan ancha es la lista de candidatos mientras se busca. Se puede subir sin reindexar: el grafo ya está. Más ancho, más chance de no perder al vecino, y cada consulta mira más nodos. Tiene que ser al menos K, porque de esa lista salen los K resultados.</li>
+        </ul>
+        <p>m y ef_construct compran calidad en el momento de armar. hnsw_ef la compra en el momento de preguntar. Si el grafo se construyó estrecho, subir el ef de la consulta ayuda y no convierte un grafo pobre en uno denso. Las dos perillas de construcción siguen mandando en cómo están unidas las aristas.</p>
+
+        <h3>02_qdrant_hnsw.py guarda el grafo y no lo camina</h3>
+        <p>El script crea una colección en memoria, <code>kb_infra</code>, con los tres documentos de infraestructura y contabilidad, distancia coseno, y esta configuración:</p>
+<pre>VectorParams(size=384, distance=Distance.COSINE)
+HnswConfigDiff(m=16, ef_construct=100)
+SearchParams(hnsw_ef=64)</pre>
+        <p>Pide los 2 más cercanos a la misma consulta del balanceo. El payload de cada punto es el texto, así el resultado se puede leer. m y ef_construct quedan guardados en la colección. hnsw_ef viaja en la consulta.</p>
+        <div class="call warn">
+          <strong class="lbl">Con tres puntos no hay grafo que recorrer</strong>
+          <p>El cliente local de Qdrant, <code>location=":memory:"</code>, resuelve por fuerza bruta. El script silencia el aviso “Local mode performs exact”. Los parámetros se guardan y el resultado es el exacto: el mismo orden que un coseno contra los tres vectores. Subir hnsw_ef de 64 a 128 no cambia esos dos hits. Contra un Qdrant en servidor, con una colección grande, hnsw_ef sí recorre el grafo y ahí el ancho de la búsqueda se nota. Este script enseña la forma de la API y los nombres de las perillas. No mide el recall del índice.</p>
+        </div>
+        <p>El primer hit tendría que ser el balanceador, igual que en el coseno de <code>01</code>. El segundo, de los dos que se piden, es el gateway o, si el modelo se equivocara, la amortización. Ver la amortización en el top 2 sería un problema del embedding, no del HNSW: con tres puntos la búsqueda es exacta y no tiene a quién echarle la culpa.</p>
+      </section>
+
+      <section class="block" id="ivf">
+        <p class="kicker">Las celdas</p>
+        <h2>IVF y la compresión PQ</h2>
+        <div class="call def">
+          <strong class="lbl">IVF</strong>
+          <p>Inverted File Index. Un k-means parte el espacio en celdas de Voronoi: cada vector queda en la celda de su centroide más cercano. La consulta busca los centroides más próximos y entra solo a esas celdas. El resto del índice no se mira.</p>
+        </div>
+        <p><strong>nlist</strong> es la cantidad de celdas. Muchas celdas chicas afinan la partición y obligan a no equivocarse de celda. Pocas celdas grandes se parecen a mirar casi todo. La consulta no entra a una sola celda por costumbre: entra a unas pocas, las más próximas. Si el vecino verdadero cayó en una celda que no se visitó, no aparece. Ese es un miss de recall, distinto del miss de HNSW: acá el punto ni siquiera se comparó.</p>
+        <p>IVF gasta menos memoria que el grafo completo porque no guarda una lista de vecinos por nodo. Guarda, para cada celda, la lista de los vectores que cayeron ahí. La búsqueda es exacta dentro de las celdas visitadas y ciega fuera de ellas.</p>
+        <div class="call def">
+          <strong class="lbl">PQ</strong>
+          <p>Product Quantization, cuantización de producto. Se parte el vector en bloques. Cada bloque se reemplaza por el código de un centroide chico: un byte, si hay 256 códigos posibles, en lugar de los floats del bloque. El vector largo se vuelve una tira corta de códigos. La distancia se estima con esos códigos, no con las coordenadas originales.</p>
+        </div>
+        <div class="call ex">
+          <strong class="lbl">De dónde sale el ahorro</strong>
+          <p>Un vector de 128 floats pesa 512 bytes. Partido en 8 bloques de 16 números, y cada bloque reemplazado por 1 byte, el vector pesa 8 bytes. La búsqueda compara códigos. La distancia es aproximada: dos bloques distintos pueden caer en el mismo código, y el orden fino se mueve. Ahí aparece la merma de recall de la que habla la clase. PQ se combina con IVF: las celdas eligen a quién mirar, y los códigos abaratan mirar a esos.</p>
+        </div>
+        <p>HNSW apuesta a la RAM y a acertar. IVF + PQ apuesta a comprimir y a revisar solo unas celdas, aceptando que algún vecino quede afuera. Ninguna de las dos reescribe el embedding. Si el modelo puso el balanceador lejos de la pregunta, el índice más fiel también lo va a dejar lejos: lo encuentra rápido y sigue siendo el punto equivocado.</p>
+      </section>
+
+      <section class="block" id="benchmark">
+        <p class="kicker">03_benchmark_hnsw.py</p>
+        <h2>El mismo ef de búsqueda, dos grafos distintos</h2>
+        <p>Qdrant en memoria no sirve para este experimento: busca exacto y no arma el grafo. El laboratorio usa Chroma, que indexa con hnswlib y sí honra m, ef de construcción y ef de búsqueda. El cliente es efímero: al cerrar el proceso, el índice desaparece. No hay servidor que levantar.</p>
+        <p>Arma 5.000 vectores aleatorios de dimensión 384, y 20 consultas, también aleatorias. La semilla es 7, así que la misma versión de las librerías repite los mismos puntos. Los normaliza: cada uno queda con norma 1, y el espacio de Chroma es coseno. El azar importa porque no hay “tema” que el embedding pueda acertar. Lo único que se mide es si el grafo encuentra a los vecinos geométricos.</p>
+<pre>configs = [
+    ("Rápida",         m=16, ef_construct=64),
+    ("Alta fidelidad", m=64, ef_construct=256),
+]
+HNSW_EF = 16</pre>
+        <p>Las dos configuraciones se consultan con el mismo ef de búsqueda, 16. La diferencia que se imprime viene de m y de ef_construct, no de pedirle a una de las dos que mire más ancho en la consulta. El 16 es bajo a propósito. Con un ef alto, las dos aciertan todo y el trade-off desaparece. K es 10, así que la lista de candidatos de la búsqueda es apenas más grande que la cantidad de resultados: hay poco margen para corregir un salto malo.</p>
+        <p>La inserción carga los 5.000 de a 1.000 y mide el tiempo. Después, para cada una de las 20 consultas, Chroma devuelve 10 ids y NumPy calcula los 10 vecinos exactos con un producto punto (como están normalizados, ese punto es el coseno). El recall de esa consulta es la cantidad de ids compartidos, dividida por 10. Lo que se imprime es el promedio de las 20.</p>
+<pre>Recall@10 = |ids de Chroma ∩ top 10 exacto| / 10</pre>
+        <div class="metrics">
+          <div class="metric"><b>5.000</b><span>vectores, dimensión 384</span></div>
+          <div class="metric"><b>16</b><span>ef de búsqueda, igual en las dos</span></div>
+          <div class="metric"><b>2</b><span>veces se indexa: rápida y fiel</span></div>
+        </div>
+        <div class="call ok">
+          <strong class="lbl">Cómo leer la tabla</strong>
+          <p>La fila de alta fidelidad tiene que tardar más en insertar: m = 64 y ef_construct = 256 arman un grafo más denso y buscan más ancho mientras lo construyen. Su Recall@10 tiene que quedar por encima del de la fila rápida, o empatarlo si en esa máquina las dos ya aciertan. La fila rápida es la que puede perder vecinos: menos aristas y una construcción más estrecha, con una búsqueda que solo mira 16 candidatos. La latencia es el tiempo medio de una consulta, en milisegundos. Puede ser parecida. El dato por el que se elige es el par inserción–recall, no el milisegundo suelto.</p>
+        </div>
+          <p>Los segundos y el recall a tres decimales dependen de la máquina y de la versión de hnswlib. Otra corrida no tiene por qué repetir el mismo decimal. Tiene que repetir el sentido: el grafo más caro de construir es el que menos vecinos pierde cuando la búsqueda es estrecha. El script tarda más que los otros porque indexa los 5.000 dos veces.</p>
+      </section>
+
+      <section class="block" id="produccion">
+        <p class="kicker">Dónde vive el índice</p>
+        <h2>Qué se elige cuando ya no es un script</h2>
+        <p>El algoritmo y el motor no son la misma decisión. HNSW puede vivir en cuatro servicios distintos. La clase los separa por el problema que cada uno resuelve, no por una marca mejor que otra.</p>
+        <table>
+          <thead>
+            <tr><th>Motor</th><th>Índice</th><th>Cuándo encaja</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Qdrant</td>
+              <td>HNSW, con filtro de payload</td>
+              <td>Producción cuando cada fragmento trae fuente, fecha o sección y la búsqueda tiene que filtrar. Memoria, o disco afinado. El script 02 muestra la forma de esa colección, en chico y en memoria.</td>
+            </tr>
+            <tr>
+              <td>Chroma</td>
+              <td>HNSW, vía hnswlib</td>
+              <td>Prototipo en la notebook. Memoria y SQLite. El benchmark de esta clase corre ahí precisamente porque el índice local sí se construye.</td>
+            </tr>
+            <tr>
+              <td>Milvus</td>
+              <td>HNSW, IVF o ScaNN</td>
+              <td>Escala de clúster. El caso es de cien millones de vectores, o varios equipos compartiendo el índice.</td>
+            </tr>
+            <tr>
+              <td>pgvector</td>
+              <td>HNSW o IVFFlat</td>
+              <td>La base que ya está. El índice vive en PostgreSQL, al lado de las tablas. Evita sumar otro servicio si los documentos ya viven ahí.</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>IVFFlat es la variante de IVF que usa Postgres: las mismas celdas, sin el grafo. ScaNN es otra familia de ANN, la de Milvus en el cuadro, pensada para el mismo trato de recall contra velocidad. No hace falta operar los cuatro para la clase. Hace falta saber que elegir motor es elegir dónde viven el filtro, la operación y el tamaño, y que el algoritmo de adentro puede repetirse.</p>
+        <div class="call warn">
+          <strong class="lbl">Dos cosas que el índice no hace</strong>
+          <p>No traduce vectores de un modelo a otro. Cambiar el embedding obliga a reindexar toda la base. No arregla un punto mal puesto: acelera llegar hasta él. Si el modelo de inglés dejó “laburo” lejos del pasaje que habla de trabajo, HNSW con m = 64 lo encuentra igual de lejos, un poco más rápido.</p>
+        </div>
+        <h3>Cómo correr las cuatro pruebas</h3>
+        <p>Python 3.9 o más nuevo. Desde <code>clase2/pruebas</code>:</p>
+<pre>python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+python 01_similitud.py
+python 02_qdrant_hnsw.py
+python 03_benchmark_hnsw.py
+python 04_embeddings_espanol.py</pre>
+        <p>En Windows el entorno se activa con <code>.venv\Scripts\activate</code>. <code>sentence-transformers</code> baja los modelos. <code>numpy</code> hace el producto punto, la L2 y los 5.000 vectores. <code>scikit-learn</code> calcula el coseno de <code>01</code> y de <code>04</code>. <code>qdrant-client</code> es la colección en memoria. <code>chromadb</code> es el benchmark. <code>tiktoken</code> está en el requirements y ninguno de los cuatro scripts lo importa: se instala igual con el archivo. La primera corrida necesita internet. <code>03</code> es la lenta.</p>
+      </section>
+
+      <section class="block" id="cierre">
+        <p class="kicker">Sin mirar la página</p>
+        <h2>Autoevaluación</h2>
+        <p>Diez preguntas. Elegí una opción y seguí hasta el final: ahí aparece el resultado y, si hace falta, las secciones que conviene volver a leer. Ocho aciertos o más: la clase quedó. Entre cinco y siete: repasá las que fallaste. Menos de cinco: releé esas secciones antes de reintentar.</p>
+        <div id="quiz"></div>
+        <p class="muted">Material de la clase: la página <a href="../clase2/Bases%20vectoriales%20y%20embeddings.html">Bases vectoriales y embeddings</a> y el <a href="../clase2/README.md">README</a> con los comandos. La clase 1, si hace falta volver al pipeline, está en <a href="clase1.html">la guía anterior</a>. La <a href="clase3.html">clase 3</a> sigue cuando el coseno junta dos códigos distintos y hace falta una segunda vía de búsqueda.</p>
+      </section>
+    </main>
+  </div>
+</div>
+<script>
+(() => {
+  const links = [...document.querySelectorAll('.toc a')];
+  const sections = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  if (!('IntersectionObserver' in window)) return;
+  const visible = new Set();
+  const obs = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) visible.add(entry.target);
+      else visible.delete(entry.target);
+    });
+    const current = sections.find(s => visible.has(s));
+    links.forEach(a => {
+      const on = current && a.getAttribute('href') === '#' + current.id;
+      if (on) a.setAttribute('aria-current', 'true');
+      else a.removeAttribute('aria-current');
+    });
+  }, { rootMargin: '-10% 0px -70% 0px', threshold: 0 });
+  sections.forEach(s => obs.observe(s));
+})();
+
+(() => {
+  const preguntas = [
+    {
+      texto: 'Dos vectores apuntan al mismo lado. Uno mide el doble que el otro. ¿Qué pasa con el coseno y con la distancia L2?',
+      opciones: [
+        'El coseno sigue en 1. La L2 crece, porque los extremos se separaron.',
+        'El coseno baja a 0,5, porque el largo cambió.',
+        'La L2 no se mueve: la dirección es la misma.',
+        'Coseno, producto punto y L2 dan el mismo número.'
+      ],
+      correcta: 0,
+      seccion: 'metricas',
+      nombre: 'Las tres métricas'
+    },
+    {
+      texto: 'Los dos vectores están normalizados: cada uno tiene norma 1. ¿Qué relación hay entre el producto punto y el coseno?',
+      opciones: [
+        'El producto punto vale el doble del coseno.',
+        'Coinciden. El punto es más barato: no hace falta dividir por las normas.',
+        'El producto punto deja de servir y hay que usar la L2.',
+        'El coseno pasa a medir el largo, y el punto mide el ángulo.'
+      ],
+      correcta: 1,
+      seccion: 'metricas',
+      nombre: 'Las tres métricas'
+    },
+    {
+      texto: 'La consulta es «¿Cómo distribuir y balancear solicitudes en la red?». Los documentos son el API Gateway, el balanceador y la amortización de pasivos. En el coseno de 01_similitud.py, ¿qué se espera?',
+      opciones: [
+        'Primero la amortización, porque el texto es más largo.',
+        'Primero el balanceador. La amortización queda última: habla de otra cosa.',
+        'Los tres empatan, porque los embeddings no están normalizados.',
+        'Primero el gateway, porque autentica y eso es repartir carga.'
+      ],
+      correcta: 1,
+      seccion: 'similitud',
+      nombre: 'Coseno, punto y L2'
+    },
+    {
+      texto: 'En ese mismo script los embeddings salen sin normalizar. ¿Por qué el producto punto y la L2 pueden ordenar distinto que el coseno?',
+      opciones: [
+        'Porque el coseno mira el ángulo, y las otras dos también responden al largo del vector.',
+        'Porque Qdrant en memoria busca por fuerza bruta.',
+        'Porque el modelo de inglés no vio la palabra balanceador.',
+        'Porque el Recall@10 se calcula contra NumPy y cambia el orden.'
+      ],
+      correcta: 0,
+      seccion: 'similitud',
+      nombre: 'Coseno, punto y L2'
+    },
+    {
+      texto: 'Un modelo lidera clustering en MTEB y tiene 3072 dimensiones. ¿Alcanza para elegirlo como buscador de un reglamento en español?',
+      opciones: [
+        'Sí: más dimensiones mejoran todas las tareas por igual.',
+        'No. MTEB separa tareas, y más dimensiones no arreglan un dominio o un idioma que el modelo no vio.',
+        'Sí, porque 3072 pesa lo mismo en memoria que 768.',
+        'Sí, si se lo compara en el espacio de otro modelo de 384.'
+      ],
+      correcta: 1,
+      seccion: 'modelo',
+      nombre: 'Elegir modelo'
+    },
+    {
+      texto: 'BGE y E5 entrenan la pregunta y el pasaje con prefijos distintos (query: y passage:). ¿Para qué?',
+      opciones: [
+        'Para que el grafo HNSW tenga más capas.',
+        'Para alinear una pregunta corta con un párrafo largo. El prefijo entra al modelo junto con el texto.',
+        'Para comprimir el vector con cuantización de producto.',
+        'Para que el coseno ignore el idioma del fragmento.'
+      ],
+      correcta: 1,
+      seccion: 'modelo',
+      nombre: 'Elegir modelo'
+    },
+    {
+      texto: 'all-MiniLM está entrenado en inglés. El otro modelo de 04_embeddings_espanol.py es multilingüe. Frente a «laburo», «plata» y «estar en el horno», ¿qué se espera?',
+      opciones: [
+        'Que el de inglés resuelva los modismos mejor, porque tiene menos dimensiones.',
+        'Que el de inglés pierda resolución: puede subir un pasaje que comparte una palabra y dejar más abajo el que responde.',
+        'Que el de inglés no devuelva nada, porque rechaza el español.',
+        'Que los dos fallen igual, porque el corpus está en español técnico.'
+      ],
+      correcta: 1,
+      seccion: 'espanol',
+      nombre: 'Inglés y español'
+    },
+    {
+      texto: 'Los 3 vecinos exactos son 2, 5 y 9. El ANN devolvió 2, 5 y 7. ¿Cuánto es el Recall@3?',
+      opciones: [
+        '1, porque devolvió 3 resultados.',
+        '2/3. El 7 ocupó el lugar del 9.',
+        '0, porque faltó el 9.',
+        '3/3, porque 7 también es un punto del índice.'
+      ],
+      correcta: 1,
+      seccion: 'ann',
+      nombre: 'Exacta y aproximada'
+    },
+    {
+      texto: '02_qdrant_hnsw.py crea la colección en memoria con m=16, ef_construct=100 y consulta con hnsw_ef=64. Hay 3 puntos. ¿Qué hace esa corrida?',
+      opciones: [
+        'Recorre el grafo. Subir hnsw_ef cambia cuáles son los 2 hits.',
+        'Guarda los parámetros y busca por fuerza bruta. El resultado es el exacto. En un Qdrant en servidor, hnsw_ef sí recorre el grafo.',
+        'Comprime los vectores con PQ y por eso el recall baja.',
+        'Compara el modelo de inglés contra el multilingüe.'
+      ],
+      correcta: 1,
+      seccion: 'hnsw',
+      nombre: 'HNSW'
+    },
+    {
+      texto: 'IVF parte el espacio en celdas y la consulta entra solo a las más próximas. PQ reemplaza bloques del vector por códigos cortos. ¿Qué se pierde?',
+      opciones: [
+        'Nada: mirar menos celdas y guardar códigos mantiene el 100 % de los vecinos.',
+        'Recall. Un vecino en una celda no visitada, o una distancia estimada con los códigos, puede no aparecer.',
+        'El coseno, que deja de poder valer 1.',
+        'Hay que reentrenar el modelo de lenguaje.'
+      ],
+      correcta: 1,
+      seccion: 'ivf',
+      nombre: 'IVF y PQ'
+    }
+  ];
+
+  const raiz = document.getElementById('quiz');
+  let paso = 0;
+  const respuestas = preguntas.map(() => null);
+
+  function boton(texto, clase) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn' + (clase ? ' ' + clase : '');
+    b.textContent = texto;
+    return b;
+  }
+
+  function pintarPregunta() {
+    raiz.textContent = '';
+    const p = preguntas[paso];
+    const prog = document.createElement('div');
+    prog.className = 'quiz-progress';
+    const etiqueta = document.createElement('p');
+    etiqueta.textContent = 'Pregunta ' + (paso + 1) + ' de ' + preguntas.length;
+    const barra = document.createElement('div');
+    barra.className = 'quiz-bar';
+    const lleno = document.createElement('i');
+    lleno.style.width = ((paso + 1) / preguntas.length * 100) + '%';
+    barra.append(lleno);
+    prog.append(etiqueta, barra);
+
+    const pregunta = document.createElement('p');
+    pregunta.className = 'quiz-q';
+    pregunta.id = 'quiz-q';
+    pregunta.textContent = p.texto;
+
+    const field = document.createElement('fieldset');
+    field.className = 'quiz-opts';
+    const legend = document.createElement('legend');
+    legend.textContent = p.texto;
+    field.append(legend);
+    p.opciones.forEach((texto, i) => {
+      const label = document.createElement('label');
+      label.className = 'quiz-opt';
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'opcion';
+      input.value = String(i);
+      if (respuestas[paso] === i) input.checked = true;
+      input.addEventListener('change', () => {
+        respuestas[paso] = i;
+        siguiente.disabled = false;
+      });
+      const span = document.createElement('span');
+      span.textContent = texto;
+      label.append(input, span);
+      field.append(label);
+    });
+
+    const nav = document.createElement('div');
+    nav.className = 'quiz-nav';
+    const siguiente = boton(paso === preguntas.length - 1 ? 'Ver resultado' : 'Siguiente');
+    siguiente.disabled = respuestas[paso] === null;
+    siguiente.addEventListener('click', () => {
+      if (respuestas[paso] === null) return;
+      if (paso === preguntas.length - 1) pintarResultado();
+      else { paso += 1; pintarPregunta(); }
+    });
+    nav.append(siguiente);
+    if (paso > 0) {
+      const atras = boton('Anterior', 'ghost');
+      atras.addEventListener('click', () => { paso -= 1; pintarPregunta(); });
+      nav.prepend(atras);
+    }
+    raiz.append(prog, pregunta, field, nav);
+  }
+
+  function veredicto(aciertos) {
+    const n = preguntas.length;
+    if (aciertos >= 8) {
+      return {
+        clase: 'ok',
+        titulo: aciertos + ' de ' + n + '. La clase quedó.',
+        detalle: aciertos === n
+          ? 'Podés seguir. El resultado no marca ninguna sección para repasar.'
+          : 'Podés seguir. Si querés dejarla redonda, las de abajo son las que fallaste.'
+      };
+    }
+    if (aciertos >= 5) {
+      return {
+        clase: 'warn',
+        titulo: aciertos + ' de ' + n + '. Conviene repasar antes de seguir.',
+        detalle: 'La clase todavía no quedó. Volvé a leer las secciones de abajo y después reintentá.'
+      };
+    }
+    return {
+      clase: 'warn',
+      titulo: aciertos + ' de ' + n + '. Conviene releer la clase.',
+      detalle: 'Empezá por las secciones de abajo. Cuando las vuelvas a leer, reintentá la autoevaluación.'
+    };
+  }
+
+  function pintarResultado() {
+    raiz.textContent = '';
+    const fallos = preguntas
+      .map((p, i) => ({ p, elegida: respuestas[i] }))
+      .filter(item => item.elegida !== item.p.correcta);
+    const aciertos = preguntas.length - fallos.length;
+    const v = veredicto(aciertos);
+    const caja = document.createElement('div');
+    caja.className = 'call quiz-result ' + v.clase;
+    caja.setAttribute('role', 'status');
+    const titulo = document.createElement('strong');
+    titulo.className = 'lbl';
+    titulo.textContent = v.clase === 'ok' ? 'Podés seguir' : 'Repasá';
+    const h = document.createElement('p');
+    const fuerte = document.createElement('b');
+    fuerte.textContent = v.titulo;
+    h.append(fuerte);
+    const detalle = document.createElement('p');
+    detalle.textContent = v.detalle;
+    caja.append(titulo, h, detalle);
+    const nav = document.createElement('div');
+    nav.className = 'quiz-nav';
+    const otra = boton('Volver a intentar', 'ghost');
+    otra.addEventListener('click', () => {
+      paso = 0;
+      respuestas.fill(null);
+      pintarPregunta();
+    });
+    nav.append(otra);
+    raiz.append(caja);
+    if (fallos.length) {
+      const lista = document.createElement('ul');
+      lista.className = 'quiz-miss';
+      fallos.forEach(item => {
+        const li = document.createElement('li');
+        const enlace = document.createElement('a');
+        enlace.href = '#' + item.p.seccion;
+        enlace.textContent = item.p.nombre;
+        const porque = document.createElement('p');
+        porque.textContent = 'Elegiste: ' + item.p.opciones[item.elegida] + ' La respuesta de la clase es: ' + item.p.opciones[item.p.correcta];
+        li.append(enlace, porque);
+        lista.append(li);
+      });
+      raiz.append(lista);
+    }
+    raiz.append(nav);
+    caja.scrollIntoView({ block: 'nearest' });
+  }
+
+  pintarPregunta();
+})();
+</script>
+</body>
+</html>
